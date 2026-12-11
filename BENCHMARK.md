@@ -121,6 +121,34 @@ bukti yang dinyatakan jujur di bawah.
 | 6 | Bug hunt | 9,0 | **10,0** | ghost pellet, drift menembus kaca |
 | 7 | Kesetiaan prompt | 8,8 | _panel final_ | clean-room replikasi, bukti/metadata benchmark |
 
+### Skor final panel 12
+
+Loop engineering berhenti pada snapshot ini karena **kedua belas auditor
+memberi 10/10** (nol temuan di scope masing-masing). Progresi dari skor
+pertama per auditor:
+
+| # | Auditor | Skor pertama | Skor final |
+|---|---|---|---|
+| 1 | Gameplay & ekonomi | 8,0 | **10/10** |
+| 2 | Visual 3D & dunia | 7,9 | **10/10** |
+| 3 | Kontrol & kamera | 8,0 | **10/10** |
+| 4 | Audio & HUD/UX | 8,0 | **10/10** |
+| 5 | Performa & stabilitas kode | 8,5 | **10/10** |
+| 6 | Bug hunt & pengujian | 9,0 | **10/10** |
+| 7 | Kesetiaan prompt & benchmark | 8,8 | **10/10** |
+| 8 | Aksesibilitas & mobile | 7,0 | **10/10** |
+| 9 | Save & persistensi | 8,0 | **10/10** |
+| 10 | Render & GPU | 7,0 | **10/10** |
+| 11 | Game feel & polish | 7,0 | **10/10** |
+| 12 | Kualitas kode | 8,0 | **10/10** |
+
+Catatan kejujuran batas bukti yang dinyatakan para auditor sendiri dan
+tetap berlaku apa adanya: skor performa adalah penilaian kode berdasar
+anggaran frame statis (bukan sertifikasi FPS laptop target), skor audio/
+game-feel menilai struktur feedback dari kode+screenshot (bukan dengar/
+main langsung), dan cincin portal predator terverifikasi dari kode —
+foto kamera atas kemunculannya tidak tertangkap di headless.
+
 ### Bukti visual (docs/)
 
 ![Menu awal](docs/menu-awal.png)
