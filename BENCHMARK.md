@@ -71,8 +71,8 @@ bukti yang dinyatakan jujur di bawah.
 
 | # | Auditor | Scope | Skor final |
 |---|---|---|---|
-| 1 | Gameplay & ekonomi | loop, kurva, soft-lock | _panel final_ |
-| 2 | Visual 3D & dunia | model prosedural, tangki, cahaya | _panel final_ |
+| 1 | Gameplay & ekonomi | loop, kurva, soft-lock | **10/10** |
+| 2 | Visual 3D & dunia | model prosedural, tangki, cahaya | **10/10** |
 | 3 | Kontrol & kamera | third-person, pointer lock, sentuh | _panel final_ |
 | 4 | Audio & HUD/UX | synth, HUD, shop, banner | _panel final_ |
 | 5 | Performa kode | fixed-step, alokasi, pooling | _panel final_ |
