@@ -203,6 +203,11 @@ export class Effects {
     return this.pellets;
   }
 
+  /** Dipakai pet pengumpul (Stinky) untuk mencari & menonaktifkan coin. */
+  get coinItems(): readonly CoinItem[] {
+    return this.coins;
+  }
+
   spawnPellet(pos: THREE.Vector3, vel: THREE.Vector3, bites: number, scale: number): void {
     let p = this.pellets.find((x) => !x.active);
     if (!p) {
@@ -392,7 +397,11 @@ export class Effects {
     let nearestMagnetCoin: Coin | null = null;
     let nearestMagnetDistSq = Infinity;
     for (const c of this.coins) {
-      if (!c.active) continue;
+      if (!c.active) {
+        // Coin yang dinonaktifkan pet pengumpul harus hilang visualnya, bukan ghost.
+        if (c.mesh.visible) c.mesh.visible = false;
+        continue;
+      }
       c.age += dt;
       const pos = c.mesh.position;
       // Scale-in sesaat saat coin muncul (pop-in lembut, bukan langsung penuh).

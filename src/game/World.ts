@@ -39,7 +39,7 @@ export class World {
   constructor(scene: THREE.Scene) {
     const rand = mulberry32(20260904);
     scene.background = new THREE.Color(0x06506e);
-    scene.fog = new THREE.FogExp2(0x06506e, 0.016);
+    scene.fog = new THREE.FogExp2(0x06506e, 0.013);
 
     // --- Pencahayaan ------------------------------------------------------
     scene.add(new THREE.HemisphereLight(0xbfefff, 0x24443a, 1.0));
@@ -47,13 +47,13 @@ export class World {
     // Dipundurkan sepanjang sumbu cahaya ke jarak ~40 dari target: sudut
     // tangki terdekat kini ber-kedalaman positif (tidak ter-clip near-plane)
     // tanpa mengubah arah cahaya, frustum orto, atau biaya shadow map.
-    sun.position.set(19.9, 41.1, 14.4);
+    sun.position.set(19.9, 42.6, 14.4);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.left = -30;
-    sun.shadow.camera.right = 30;
-    sun.shadow.camera.top = 34;
-    sun.shadow.camera.bottom = -30;
+    sun.shadow.camera.left = -36;
+    sun.shadow.camera.right = 36;
+    sun.shadow.camera.top = 40;
+    sun.shadow.camera.bottom = -36;
     sun.shadow.camera.far = 85;
     sun.shadow.camera.near = 0.1;
     sun.shadow.bias = -0.0006;
@@ -67,7 +67,7 @@ export class World {
     scene.add(fill);
 
     // --- Lantai pasir bergelombang dengan variasi warna per-vertex -------
-    const floorGeo = new THREE.PlaneGeometry(TANK.halfX * 2, TANK.halfZ * 2, 88, 54);
+    const floorGeo = new THREE.PlaneGeometry(TANK.halfX * 2, TANK.halfZ * 2, 104, 64);
     floorGeo.rotateX(-Math.PI / 2);
     const posAttr = floorGeo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(posAttr.count * 3);
@@ -137,7 +137,7 @@ export class World {
     }
 
     // Permukaan air di atas tangki (vertex digelombang di update()).
-    const surfaceGeo = new THREE.PlaneGeometry(TANK.halfX * 2, TANK.halfZ * 2, 28, 16);
+    const surfaceGeo = new THREE.PlaneGeometry(TANK.halfX * 2, TANK.halfZ * 2, 34, 20);
     this.surfaceGeo = surfaceGeo;
     this.surfaceBase = (surfaceGeo.attributes.position.array as Float32Array).slice();
     this.surfaceMat = new THREE.MeshBasicMaterial({
@@ -156,7 +156,7 @@ export class World {
     const rockMats = [0x6b7280, 0x78716c, 0x57534e].map(
       (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95, flatShading: true }),
     );
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 14; i++) {
       const r = 0.7 + rand() * 1.5;
       const geo = new THREE.IcosahedronGeometry(r, 1);
       const p = geo.attributes.position as THREE.BufferAttribute;
@@ -190,7 +190,7 @@ export class World {
 
     // --- Karang bercabang ---------------------------------------------------
     const coralColors = [0xff6b9d, 0xffa94d, 0xb197fc, 0xffd43b, 0x63e6be];
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 12; i++) {
       const color = coralColors[i % coralColors.length];
       const mat = new THREE.MeshStandardMaterial({
         color,
@@ -252,7 +252,7 @@ export class World {
     // --- Rumput laut (bergoyang) -------------------------------------------
     const grassMat = new THREE.MeshStandardMaterial({ color: 0x2b7a4b, roughness: 0.8, flatShading: true });
     const grassMat2 = new THREE.MeshStandardMaterial({ color: 0x35965a, roughness: 0.8, flatShading: true });
-    for (let i = 0; i < 26; i++) {
+    for (let i = 0; i < 36; i++) {
       const clump = new THREE.Group();
       const blades = 3 + Math.floor(rand() * 3);
       // Bilah digabung per material dalam satu mesh per rumpun (tetap bergoyang utuh).
@@ -290,7 +290,7 @@ export class World {
     // 5 bilah tegak (h 5-7) di z=-halfZ+2 sebagai siluet vertikal dinding
     // belakang, dimasukkan ke this.grass agar sway + gate reducedMotion
     // bekerja sama seperti rumput laut biasa. Bilah dipipihkan (pita kelp).
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 7; i++) {
       const kelp = new THREE.Group();
       const h = 5 + rand() * 2;
       const geo = new THREE.ConeGeometry(0.16, h, 6);
@@ -308,7 +308,7 @@ export class World {
       const blade = new THREE.Mesh(geo, grassMat2);
       blade.castShadow = true;
       kelp.add(blade);
-      kelp.position.set(-18 + i * 9 + (rand() - 0.5) * 3, 0.1, -TANK.halfZ + 2);
+      kelp.position.set(-(TANK.halfX - 6) + i * ((TANK.halfX - 6) / 3) + (rand() - 0.5) * 3, 0.1, -TANK.halfZ + 2);
       scene.add(kelp);
       this.grass.push({ group: kelp, phase: rand() * Math.PI * 2 });
     }
@@ -402,7 +402,7 @@ export class World {
     // Bintang laut
     const starMat = new THREE.MeshStandardMaterial({ color: 0xff922b, roughness: 0.7, flatShading: true });
     const starArmGeo = new THREE.ConeGeometry(0.16, 0.72, 5);
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 6; i++) {
       const star = new THREE.Group();
       for (let a = 0; a < 5; a++) {
         const ang = (a / 5) * Math.PI * 2;
@@ -426,7 +426,7 @@ export class World {
       new THREE.MeshStandardMaterial({ color: 0xe9dcc0, roughness: 0.6 }),
     ];
     const shellByMat: THREE.BufferGeometry[][] = [[], []];
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 20; i++) {
       const s = 0.7 + rand() * 0.9;
       const shellGeo = new THREE.SphereGeometry(0.32, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
       shellGeo.scale(s, s * 0.38, s * 0.85); // gepeng: kubah rendah rebah di pasir
@@ -457,7 +457,7 @@ export class World {
       flatShading: true,
     });
     const pebbleGeos: THREE.BufferGeometry[] = [];
-    for (let c = 0; c < 6; c++) {
+    for (let c = 0; c < 10; c++) {
       const cx = (rand() - 0.5) * (TANK.halfX * 2 - 6);
       const cz = (rand() - 0.5) * (TANK.halfZ * 2 - 6);
       const count = 5 + Math.floor(rand() * 3);
@@ -552,7 +552,7 @@ export class World {
     }
 
     // --- Plankton melayang ---------------------------------------------------
-    const planktonCount = 450;
+    const planktonCount = 620;
     const pGeo = new THREE.BufferGeometry();
     const pArr = new Float32Array(planktonCount * 3);
     for (let i = 0; i < planktonCount; i++) {
@@ -576,7 +576,7 @@ export class World {
     scene.add(plankton);
 
     // --- Gelembung (instanced, satu draw call) -------------------------------
-    const bubbleCount = 130;
+    const bubbleCount = 160;
     this.bubbleMesh = new THREE.InstancedMesh(
       new THREE.SphereGeometry(0.09, 8, 6),
       new THREE.MeshStandardMaterial({

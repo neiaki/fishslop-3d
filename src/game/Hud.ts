@@ -12,6 +12,7 @@ import {
 interface HudCallbacks {
   onBuyFish: (kind: FishKindId) => void;
   onBuyUpgrade: (id: UpgradeDef["id"]) => void;
+  onBuyWadsworth: () => void;
   onEgg: () => void;
   onMuteToggle: () => void;
   onHelp: () => void;
@@ -34,6 +35,8 @@ export interface HudState {
   muted: boolean;
   /** Arah relatif egg terhadap kamera dalam derajat (0 = lurus depan), null bila egg terlihat/tidak siap. */
   eggDirDeg: number | null;
+  wadsworthOwned: boolean;
+  wadsworthCost: number;
 }
 
 interface BannerItem {
@@ -71,6 +74,8 @@ export class Hud {
 
   private fishBtns = new Map<FishKindId, { btn: HTMLButtonElement; cost: HTMLElement; owned: HTMLElement }>();
   private upgradeBtns = new Map<UpgradeDef["id"], { btn: HTMLButtonElement; cost: HTMLElement; desc: HTMLElement; name: HTMLElement }>();
+  private petBtn: HTMLButtonElement | null = null;
+  private petCostEl: HTMLElement | null = null;
 
   private lastCoins = -1;
   private lastLevel = -1;
@@ -115,6 +120,7 @@ export class Hud {
         <h2>Shop · tombol 1–6</h2>
         <div id="shopFish"></div>
         <div id="shopUpgrades"></div>
+        <div id="shopPet"></div>
       </aside>
       <div class="touch-controls">
         <div class="touch-cluster dpad">
@@ -148,7 +154,6 @@ export class Hud {
     this.bannerEl = $("#banner");
     this.bannerMainEl = $("#banner .main");
     this.bannerSubEl = $("#banner .sub");
-    this.quotaTextEl.textContent = `0/${quotaForLevel(1)}`;
     this.quotaBarEl = $("#quotaBar");
     this.foodBarEl = $("#foodBar");
     this.eggDirEl = $("#eggDir");
@@ -201,6 +206,20 @@ export class Hud {
         name: btn.querySelector(".name") as HTMLElement,
       });
     });
+
+    // Tombol pet Wadsworth (kuda laut penyambar, shortcut 7).
+    const petWrap = $("#shopPet");
+    const petBtn = document.createElement("button");
+    petBtn.type = "button";
+    petBtn.className = "shop-item";
+    petBtn.innerHTML = `
+        <span class="name"><kbd>7</kbd> Wadsworth</span>
+        <span class="desc">Kuda laut petir menyambar predator otomatis</span>
+        <span class="cost"></span>`;
+    petBtn.addEventListener("click", () => cb.onBuyWadsworth());
+    petWrap.appendChild(petBtn);
+    this.petBtn = petBtn;
+    this.petCostEl = petBtn.querySelector(".cost") as HTMLElement;
 
     // Tombol sentuh: tekan-lepas meng-set flag di Input lewat callback.
     root.querySelectorAll<HTMLButtonElement>("[data-touch]").forEach((btn) => {
@@ -388,7 +407,7 @@ export class Hud {
     }
 
     // Refresh harga & status tombol shop hanya bila hal yang mempengaruhinya berubah.
-    const shopKey = `${s.coins}|${s.counts.guppy},${s.counts.tetra},${s.counts.angel}|${s.foodLevel},${s.engineLevel},${s.laserLevel}`;
+    const shopKey = `${s.coins}|${s.counts.guppy},${s.counts.tetra},${s.counts.angel}|${s.foodLevel},${s.engineLevel},${s.laserLevel}|${s.wadsworthOwned ? 1 : 0}`;
     if (shopKey === this.lastShopKey) return;
     this.lastShopKey = shopKey;
     for (const kind of Object.keys(FISH_KINDS) as FishKindId[]) {
@@ -421,6 +440,18 @@ export class Hud {
         entry.btn.classList.toggle("affordable", s.coins >= cost);
       }
       entry.desc.textContent = level === 0 && def.id === "laser" ? def.describe(0) : def.describe(level);
+    }
+
+    if (this.petBtn && this.petCostEl) {
+      if (s.wadsworthOwned) {
+        this.petCostEl.textContent = "Sudah bergabung";
+        this.petBtn.disabled = true;
+        this.petBtn.classList.remove("affordable");
+      } else {
+        this.petCostEl.textContent = `${s.wadsworthCost} coin`;
+        this.petBtn.disabled = s.coins < s.wadsworthCost;
+        this.petBtn.classList.toggle("affordable", s.coins >= s.wadsworthCost);
+      }
     }
   }
 }

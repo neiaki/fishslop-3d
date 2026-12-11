@@ -79,6 +79,8 @@ tests/
   effects.test.ts    test bun: pool pellet/coin tidak gagal senyap
   save.test.ts       test bun: parser save (migrasi, korup, clamp, egg)
   rustcore.test.ts   test bun: artefak WASM Rust (instantiate + compute)
+  predator.test.ts   test bun: state machine predator (damage/leave/HP per level)
+  polish.test.ts     test bun: submarine clamp, predator gerak, burst pool
 rust/fishslop-core/  crate Rust AI ikan -> public/wasm/fishslop-core.wasm
                      (scripts/build-wasm.sh; artefak ter-commit, 22 KB)
 docs/                screenshot bukti benchmark (menu, gameplay, predator)

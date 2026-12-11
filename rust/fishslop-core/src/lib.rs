@@ -130,7 +130,7 @@ pub fn compute_desired_into(
         } else {
             // Cari pellet aktif terdekat dari posisi kepala (radius 13).
             let mut best: Option<usize> = None;
-            let mut best_dist = 13.0 * 13.0;
+            let mut best_dist = 16.0 * 16.0;
             for j in 0..n_food {
                 let fb = j * FOOD_STRIDE;
                 if foods[fb + 3] < 0.5 {

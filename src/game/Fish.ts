@@ -3,9 +3,12 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { OUT_STRIDE } from "./RustCore";
 import {
   FISH_KINDS,
+  LEVEL_COIN_MULT,
+  LEVEL_SCALE_MULT,
   STAGE_SCALE,
   TANK,
   clampToTank,
+  fishLevel,
   growthStage,
   type FishKindDef,
   type FishKindId,
@@ -23,6 +26,8 @@ export interface FishContext {
   rustDesired?: Float32Array | null;
   onEat: (fish: Fish) => void;
   onGrow: (fish: Fish) => void;
+  /** Dipanggil saat level ikan naik (1-5) karena gigitan menembus ambang berikutnya. */
+  onLevelUp?: (fish: Fish) => void;
   onCoin: (pos: THREE.Vector3, value: number) => void;
 }
 
@@ -165,6 +170,8 @@ export class Fish {
   private dirVec = new THREE.Vector3(1, 0, 0);
   eaten = 0;
   stage = 0;
+  /** Level ikan 1-5 dari total gigitan (fishLevel di types.ts). */
+  level = 1;
   private coinCd: number;
   private wanderTarget = new THREE.Vector3();
   private wanderT = 0;
@@ -413,7 +420,7 @@ export class Fish {
       } else {
         // Cari pellet aktif terdekat dalam radius tangki yang diperluas.
         let bestFood: FoodItem | null = null;
-        let bestDist = 13 * 13;
+        let bestDist = 16 * 16;
         const head = this.headPos(this.tmpV2);
         for (let fi = 0; fi < ctx.foods.length; fi++) {
           const food = ctx.foods[fi];
@@ -515,6 +522,13 @@ export class Fish {
           this.scalePulse = 1;
           ctx.onGrow(this);
         }
+        const nl = fishLevel(this.eaten);
+        if (nl > this.level) {
+          this.level = nl;
+          this.scalePulse = 1;
+          this.bodyMat.emissiveIntensity = nl >= 5 ? 0.35 : nl >= 4 ? 0.22 : 0.12;
+          ctx.onLevelUp?.(this);
+        }
         break;
       }
     }
@@ -523,10 +537,11 @@ export class Fish {
     if (this.stage >= 2) {
       this.coinCd -= dt;
       if (this.coinCd <= 0) {
-        this.coinCd = this.def.coinInterval * (0.7 + Math.random() * 0.7);
+        this.coinCd =
+          this.def.coinInterval * (this.level >= 4 ? 0.75 : 1) * (0.7 + Math.random() * 0.7);
         const dropPos = this.tmpV.copy(pos);
         dropPos.y -= 0.5 * this.stageScale();
-        ctx.onCoin(dropPos, this.def.coinValue);
+        ctx.onCoin(dropPos, Math.round(this.def.coinValue * LEVEL_COIN_MULT[this.level - 1]));
       }
     }
 
@@ -554,7 +569,8 @@ export class Fish {
 
     // Skala tumbuh mulus + pulse sesaat saat naik tahap.
     this.scalePulse *= Math.exp(-5 * dt);
-    const targetScale = this.def.size * STAGE_SCALE[this.stage] * (1 + this.scalePulse * 0.3);
+    const targetScale =
+      this.def.size * STAGE_SCALE[this.stage] * LEVEL_SCALE_MULT[this.level - 1] * (1 + this.scalePulse * 0.3);
     const cur = this.group.scale.x;
     this.group.scale.setScalar(cur + (targetScale - cur) * Math.min(1, dt * 5));
   }
@@ -575,6 +591,8 @@ export class Fish {
   restoreEaten(bites: number): void {
     this.eaten = Math.min(9999, Math.max(0, Math.floor(bites)));
     this.stage = growthStage(this.eaten);
+    this.level = fishLevel(this.eaten);
+    this.bodyMat.emissiveIntensity = this.level >= 5 ? 0.35 : this.level >= 4 ? 0.22 : 0.12;
     this.group.scale.setScalar(this.def.size * STAGE_SCALE[this.stage]);
     this.coinCd = 3 + Math.random() * 4;
   }

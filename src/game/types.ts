@@ -2,9 +2,9 @@ import * as THREE from "three";
 
 /** Batas dalam akuarium (setengah ukuran). Lantai di y = 0. */
 export const TANK = {
-  halfX: 24,
-  halfZ: 15,
-  height: 19,
+  halfX: 30,
+  halfZ: 18,
+  height: 22,
 } as const;
 
 /** Kapasitas entitas bersama parser, pool, Game, dan buffer Rust (sumber tunggal). */
@@ -176,6 +176,17 @@ export function growthStage(bites: number): number {
 
 export const STAGE_SCALE = [0.85, 1.0, 1.25] as const;
 
+/**
+ * Level ikan 1–5 dari total gigitan (ala upgrade Insaniquarium):
+ * L1 bayi, L2 remaja, L3 dewasa, L4 tua (coin x1.5), L5 legendary (coin x2.5).
+ */
+export function fishLevel(bites: number): number {
+  return bites >= 40 ? 5 : bites >= 20 ? 4 : bites >= 8 ? 3 : bites >= 3 ? 2 : 1;
+}
+
+export const LEVEL_SCALE_MULT = [1, 1, 1, 1.15, 1.3] as const;
+export const LEVEL_COIN_MULT = [1, 1, 1, 1.5, 2.5] as const;
+
 // ---------------------------------------------------------------------------
 // Upgrade
 // ---------------------------------------------------------------------------
@@ -274,6 +285,7 @@ export function prefersReducedMotion(): boolean {
 // ---------------------------------------------------------------------------
 
 interface ParsedSave {
+  wadsworth: boolean;
   coins: number;
   level: number;
   quotaCur: number;
@@ -344,6 +356,7 @@ export function parseSaveData(raw: string | null): ParsedSave | null {
     // Egg dipulihkan bila tersimpan true (ketat) ATAU kuota sudah penuh
     // (migrasi save lama tanpa field eggReady).
     eggReady: d.eggReady === true || quotaCur >= quotaNeed,
+    wadsworth: d.wadsworth === true,
   };
 }
 

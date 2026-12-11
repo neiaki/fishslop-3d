@@ -66,4 +66,10 @@ describe("parseSaveData", () => {
     expect(p!.quotaCur).toBe(need + 29);
     expect(p!.eggReady).toBe(true);
   });
+
+  test("wadsworth hanya true bila boolean true tersimpan", () => {
+    expect(parseSaveData(base({ wadsworth: true }))!.wadsworth).toBe(true);
+    expect(parseSaveData(base({ wadsworth: "true" }))!.wadsworth).toBe(false);
+    expect(parseSaveData(base({}))!.wadsworth).toBe(false);
+  });
 });

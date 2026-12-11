@@ -96,8 +96,10 @@ bukti yang dinyatakan jujur di bawah.
 - **Loop engineering:** 18:26 WIB s.d. panel final selesai — putaran 1,
   putaran 2, panel final 12 auditor, iterasi visual atas permintaan pemilik (tangki diperluas
   36×22×16 → **48×30×19**, ikan dibangun ulang dari bola gepeng menjadi
-  badan lathe fusiform + ekor/dorsal berbentuk, dan inti AI
-  Rust/WASM hybrid atas permintaan pemilik)
+  badan lathe fusiform + ekor/dorsal berbentuk, inti AI
+  Rust/WASM hybrid, swarm improvement 12 agent, lalu batch final atas
+  permintaan pemilik: tangki 60×36×22, portal predator, pet Stinky &
+  Wadsworth, level ikan 1–5, dan suara monster yang lebih mencekam)
 - **Referensi 2D:** direktori `~/Code/experimental-projects/fishgame`
   **tidak ada di mesin ini** (diverifikasi) — game dibangun dari deskripsi
   loop di prompt, dinyatakan terbuka sejak putaran pembuatan
@@ -133,6 +135,17 @@ pellet jatuh dari sub.
 ![Tetra close-up](docs/gameplay-tetra.png)
 Tetra cyan dengan garis neon longitudinal dan ekor garpu; dua angelfish di tengah frame.
 
+![Build swarm](docs/gameplay-swarm.png)
+Hasil swarm improvement: rock arch dan kelp di latar, sulur menggantung ke
+dalam tangki dari permukaan, glow `affordable` pada item shop yang terbeli,
+dan teks tuning engine +71%.
+
+![Pet Stinky dan Wadsworth](docs/gameplay-pet.png)
+Stinky (siput oranye di pasir) mengumpulkan coin untuk pemain; Wadsworth
+(kuda laut petir mint) mengikuti sub dan menyambar predator otomatis.
+Portal masuk/keluar predator terverifikasi lewat kode; cincin portalnya
+sendiri tidak tertangkap pada jendela 1,6 detik kemunculannya di headless.
+
 ![Predator Gloop](docs/predator.png)
 Gloop ungu sedang hunt (setelah spawn dari permukaan): mulut bergigi dan
 rahang di bawah, lure cyan menyala, mata merah, duri punggung, dan
@@ -146,11 +159,11 @@ Bukti visual laser/egg close-up masih menunggu playtest pemilik.
 
 ### Gerbang teknis (snapshot terakhir sebelum panel final)
 
-- `bun test` — 31 pass, 0 fail (5 file: ekonomi, ikan, save, pool, WASM)
-- `cargo test` — 5 pass, 0 fail (inti Rust native: flee, seek, mengalah ke bayi, wander, dinding)
+- `bun test` — 44 pass, 0 fail (7 file: ekonomi, ikan, save, pool, WASM, predator, polish)
+- `cargo test` — 8 pass, 0 fail (inti Rust native: flee, seek, mengalah ke bayi, wander, dinding, antisipasi dinding, arrival, dodge)
 - `bunx tsc --noEmit` — bersih, exit 0
-- `bun run build` — hijau; JS 611 kB (gzip 159 kB), CSS 8,9 kB, HTML 3,4 kB,
-  WASM 22 kB di `dist/wasm/` (peringatan chunk >500 kB adalah ukuran Three.js)
+- `bun run build` — hijau; JS 637.424 B (gzip 166,73 kB), CSS 11.169 B, HTML 4.474 B,
+  WASM 23.057 B di `dist/wasm/` (peringatan chunk >500 kB adalah ukuran Three.js)
 - Browser headless — 0 console error; jalur Rust aktif (ikan berkumpul ke
   pellet, coin guppy dewasa terpotong magnet, predator spawn & terpantau)
 

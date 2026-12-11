@@ -30,6 +30,7 @@ export class GameAudio {
   private coinComboCount = 0;
   private lastCoinComboAt = 0;
   private lastGrowlAt = 0;
+  private lastHeartbeatAt = 0;
   private lastGrowAt = 0;
   private lastJuvenileAt = 0;
   private lastDeniedAt = 0;
@@ -119,6 +120,15 @@ export class GameAudio {
     this.engineGain.gain.setTargetAtTime(this.muted ? 0 : n * 0.055, t, 0.12);
     this.engineOsc.frequency.setTargetAtTime(52 + n * 95, t, 0.12);
     this.engineFilter.frequency.setTargetAtTime(160 + n * 260, t, 0.12);
+  }
+
+  /** Level ambience bawah air 0..1 (0 = senyap saat pause/hidden). */
+  setAmbience(level: number): void {
+    if (!this.ctx || !this.ambienceGain || !this.ambienceLfoGain) return;
+    const n = Math.min(1, Math.max(0, level));
+    const t = this.ctx.currentTime;
+    this.ambienceGain.gain.setTargetAtTime(0.035 * n, t, 0.25);
+    this.ambienceLfoGain.gain.setTargetAtTime(0.012 * n, t, 0.25);
   }
 
   private tone({ freq, endFreq, dur, type = "sine", vol = 0.5, delay = 0 }: ToneOpts): void {
@@ -226,10 +236,42 @@ export class GameAudio {
     this.tone({ freq: 160, endFreq: 40, dur: 0.5, type: "sine", vol: 0.6 });
   }
 
+  /**
+   * Sting kedatangan predator yang mencekam: drone sawtooth rendah detuned
+   * (beat lambat yang tidak nyaman) + tritone dissonan + motif turun minor.
+   */
   alarm(): void {
-    this.tone({ freq: 392, dur: 0.16, type: "square", vol: 0.18 });
-    this.tone({ freq: 392, dur: 0.16, type: "square", vol: 0.18, delay: 0.2 });
-    this.tone({ freq: 311, dur: 0.3, type: "square", vol: 0.18, delay: 0.4 });
+    this.tone({ freq: 55, dur: 1.1, type: "sawtooth", vol: 0.16 });
+    this.tone({ freq: 58.3, dur: 1.1, type: "sawtooth", vol: 0.12 });
+    this.tone({ freq: 466, dur: 0.5, type: "square", vol: 0.12, delay: 0.05 });
+    this.tone({ freq: 392, dur: 0.18, type: "square", vol: 0.16 });
+    this.tone({ freq: 392, dur: 0.18, type: "square", vol: 0.16, delay: 0.22 });
+    this.tone({ freq: 311, dur: 0.45, type: "square", vol: 0.18, delay: 0.45 });
+    this.noise(0.7, 0.06, 300);
+  }
+
+  /** Whoosh portal terbuka: sapuan nada naik + napas noise — dipanggil saat predator muncul. */
+  portalSpawn(): void {
+    this.tone({ freq: 180, endFreq: 900, dur: 0.5, type: "sine", vol: 0.15 });
+    this.tone({ freq: 1100, endFreq: 2200, dur: 0.3, type: "sine", vol: 0.08, delay: 0.1 });
+    this.noise(0.5, 0.14, 900);
+  }
+
+  /** Jeritan pendek saat ikan dimakan predator. */
+  screech(): void {
+    this.tone({ freq: 900, endFreq: 120, dur: 0.35, type: "sawtooth", vol: 0.2 });
+    this.tone({ freq: 1244, endFreq: 300, dur: 0.3, type: "sine", vol: 0.1, delay: 0.03 });
+  }
+
+  /** Detak jantung rendah saat predator dekat; throttle internal 300ms. */
+  heartbeat(intensity = 1): void {
+    if (!this.ctx || !this.master || this.muted) return;
+    const now = performance.now();
+    if (now - this.lastHeartbeatAt < 300) return;
+    this.lastHeartbeatAt = now;
+    const n = Number.isFinite(intensity) ? Math.min(1, Math.max(0, intensity)) : 1;
+    this.tone({ freq: 58, endFreq: 40, dur: 0.12, type: "sine", vol: 0.3 * n });
+    this.tone({ freq: 52, endFreq: 38, dur: 0.1, type: "sine", vol: 0.22 * n, delay: 0.16 });
   }
 
   gulp(): void {

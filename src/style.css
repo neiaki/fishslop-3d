@@ -96,7 +96,7 @@ body {
 }
 
 .stat {
-  background: linear-gradient(180deg, rgba(12, 58, 80, 0.74), rgba(4, 32, 46, 0.66));
+  background: linear-gradient(180deg, rgba(5, 36, 52, 0.85), rgba(4, 32, 46, 0.72));
   border: 1px solid var(--panel-border);
   border-top-color: rgba(186, 230, 253, 0.38);
   border-radius: 12px;
@@ -602,7 +602,7 @@ body.locked .crosshair {
   }
 
   .egg-dir {
-    top: 196px;
+    top: 224px;
   }
 
   .quota {
@@ -643,7 +643,7 @@ body.locked .crosshair {
   }
 
   .shop h2 {
-    font-size: 10px;
+    font-size: 12px;
     margin: 0 4px 5px;
   }
 
@@ -659,7 +659,7 @@ body.locked .crosshair {
 
   .shop-item .desc,
   .shop-item .cost {
-    font-size: 11px;
+    font-size: 12px;
   }
 }
 

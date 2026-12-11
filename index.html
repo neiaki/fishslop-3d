@@ -10,10 +10,27 @@
       name="description"
       content="Game 3D ala Insaniquarium: kendalikan submarine third-person, jatuhkan makanan untuk ikan, panen coin, lawan predator."
     />
+    <style>
+      /* Critical CSS inline: paint pertama langsung bergaya (anti-FOUC) sebelum
+         stylesheet utama selesai dimuat. Nilai sama dengan style.css utama. */
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #062a3a; }
+      #game { position: fixed; inset: 0; }
+      #overlay { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 16px; background: #041824; }
+      #overlay.hidden { display: none; }
+      .touch-only { display: none; }
+      @media (pointer: coarse) {
+        .touch-only { display: block; }
+        .desktop-only { display: none; }
+      }
+    </style>
+    <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <div id="game">
       <noscript>
+        <style>
+          #overlay, #hud { display: none !important; }
+        </style>
         <div class="noscript-msg" role="alert">
           <p>Maaf, <strong>fishslop</strong> butuh JavaScript untuk dimainkan. Aktifkan JavaScript di browser kamu, lalu muat ulang halaman ini.</p>
         </div>
@@ -36,7 +53,7 @@
           <div><kbd>Klik kiri</kbd> / <kbd>F</kbd> jatuhkan makanan</div>
           <div><kbd>Klik kanan</kbd> / <kbd>G</kbd> tembak laser <em>(upgrade di shop)</em></div>
           <div><kbd>Scroll</kbd> zoom kamera &nbsp; <kbd>Enter</kbd> ambil egg saat kuota penuh</div>
-          <div><kbd>1</kbd>–<kbd>6</kbd> beli dari shop tanpa membuka mouse (1 Guppy · 2 Tetra · 3 Angel · 4 Food · 5 Engine · 6 Laser)</div>
+          <div><kbd>1</kbd>–<kbd>6</kbd> beli dari shop tanpa membuka mouse (<span id="shopOrderText">1 Guppy · 2 Tetra · 3 Angel · 4 Food · 5 Engine · 6 Laser</span>)</div>
         </div>
         <div class="controls touch-only">
           <div>Seret layar untuk melihat sekeliling (kamera di belakang sub)</div>

@@ -32,6 +32,15 @@ export class Predator {
   private maxHp = 3;
   private speedBase = 3.1;
   private hpPips: THREE.Mesh[] = [];
+  /** Portal masuk/keluar predator (ditambahkan Game ke scene). */
+  readonly portalGroup = new THREE.Group();
+  private portalRing1!: THREE.Mesh;
+  private portalRing2!: THREE.Mesh;
+  private portalDiscMat!: THREE.MeshBasicMaterial;
+  private portalPos = new THREE.Vector3();
+  private portalMode: "enter" | "exit" = "enter";
+  private portalT = 0;
+  private shrinkT = 0;
 
   readonly velocity = new THREE.Vector3();
   private dirVec = new THREE.Vector3(-1, 0, 0);
@@ -221,6 +230,31 @@ export class Predator {
       this.hpPips.push(pip);
     }
 
+    // Portal: dua cincin tegak-lurus berputar berlawanan + cakram energi.
+    // Bidang portal horizontal (grup diputar x=90°) agar predator menyelam
+    // keluar/masuk melaluinya, bukan berenang menembus permukaan.
+    this.portalRing1 = new THREE.Mesh(
+      new THREE.TorusGeometry(1.7, 0.16, 10, 40),
+      new THREE.MeshStandardMaterial({ color: 0x2e1065, emissive: 0x7e22ce, emissiveIntensity: 1.6, roughness: 0.4 }),
+    );
+    this.portalRing2 = new THREE.Mesh(
+      new THREE.TorusGeometry(2.15, 0.07, 8, 44),
+      new THREE.MeshStandardMaterial({ color: 0x164e63, emissive: 0x22d3ee, emissiveIntensity: 1.4, roughness: 0.4 }),
+    );
+    this.portalRing2.rotation.x = Math.PI / 2;
+    this.portalDiscMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.28,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const portalDisc = new THREE.Mesh(new THREE.CircleGeometry(1.55, 36), this.portalDiscMat);
+    this.portalGroup.add(this.portalRing1, this.portalRing2, portalDisc);
+    this.portalGroup.rotation.x = Math.PI / 2;
+    this.portalGroup.visible = false;
+
     this.group.add(this.model);
     this.group.visible = false;
     this.group.scale.setScalar(1.25);
@@ -248,11 +282,20 @@ export class Predator {
     this.bodyMat.emissive.setHex(0x2e1065);
     this.bodyMat.emissiveIntensity = 0.5;
     this.updatePips();
-    this.group.position.set(
+    // Muncul lewat portal horizontal di dekat permukaan, bukan dari atas tangki.
+    this.portalPos.set(
       (Math.random() - 0.5) * (TANK.halfX * 2 - 12),
-      TANK.height + 1.5,
+      TANK.height - 2.4,
       (Math.random() - 0.5) * (TANK.halfZ * 2 - 8),
     );
+    this.group.position.copy(this.portalPos);
+    this.portalGroup.position.copy(this.portalPos);
+    this.portalMode = "enter";
+    this.portalT = 0;
+    this.shrinkT = 0;
+    this.portalGroup.visible = true;
+    this.portalGroup.scale.setScalar(0.05);
+    this.group.scale.setScalar(0.06);
     this.velocity.set(0, -2.2, 0);
     this.dirVec.set(0, -1, 0);
     this.state = "enter";
@@ -272,12 +315,24 @@ export class Predator {
     this.model.rotation.set(0, 0, 0);
   }
 
-  /** Game memanggil ini saat ikan tertangkap: Gloop kekenyangan lalu pergi. */
+  /** Game memanggil ini saat ikan tertangkap: Gloop kekenyangan lalu pergi lewat portal. */
   afterCatch(): void {
     if (this.state === "hunt" || this.state === "enter") {
       this.state = "leave";
       this.stateT = 0;
       this.snapT = 0.6;
+      // Portal keluar dibuka di dekat permukaan di atas posisi kini.
+      this.portalPos.set(
+        THREE.MathUtils.clamp(this.group.position.x, -(TANK.halfX - 4), TANK.halfX - 4),
+        TANK.height - 2.4,
+        THREE.MathUtils.clamp(this.group.position.z, -(TANK.halfZ - 4), TANK.halfZ - 4),
+      );
+      this.portalGroup.position.copy(this.portalPos);
+      this.portalMode = "exit";
+      this.portalT = 0;
+      this.shrinkT = 0;
+      this.portalGroup.visible = true;
+      this.portalGroup.scale.setScalar(0.05);
     }
   }
 
@@ -307,12 +362,36 @@ export class Predator {
   private deactivate(): void {
     this.state = "idle";
     this.group.visible = false;
+    this.portalGroup.visible = false;
     this.targetPos = null;
   }
 
   update(dt: number, time: number, reducedMotion = false): void {
     if (!this.active) return;
     this.stateT += dt;
+
+    // Animasi portal: cincin berputar berlawanan, cakram berdenyut, skala mengikuti
+    // envelope mode enter (tumbuh lalu menyusut pergi); mode exit tumbuh lalu diam.
+    if (this.portalGroup.visible) {
+      this.portalT += dt;
+      const spin = reducedMotion ? 0.3 : 1;
+      this.portalRing1.rotation.z += dt * 2.2 * spin;
+      this.portalRing2.rotation.y += dt * 1.4 * spin;
+      this.portalDiscMat.opacity = reducedMotion ? 0.26 : 0.22 + Math.sin(time * 6) * 0.08;
+      let ps: number;
+      if (this.portalMode === "enter") {
+        const t = this.portalT;
+        ps = t < 0.3 ? t / 0.3 : t > 1.2 ? Math.max(0, 1 - (t - 1.2) / 0.4) : 1;
+        if (t > 1.6) {
+          this.portalGroup.visible = false;
+          ps = 0;
+        }
+      } else {
+        ps = Math.min(1, this.portalT / 0.3);
+      }
+      this.portalGroup.scale.setScalar(Math.max(0.01, ps));
+    }
+
     const pos = this.position;
     const desired = this.tmpDesired;
 
@@ -334,10 +413,19 @@ export class Predator {
         break;
       }
       case "leave": {
-        desired.set(pos.x * 0.3, TANK.height + 3, pos.z * 0.5).sub(pos).normalize().multiplyScalar(4.2);
-        if (pos.y > TANK.height + 0.5) {
-          this.deactivate();
-          return;
+        // Berenang masuk ke portal keluar, lalu menyusut masuk ke dalamnya.
+        desired.copy(this.portalPos).sub(pos);
+        const distToPortal = desired.length();
+        if (distToPortal < 1.4) {
+          this.shrinkT += dt;
+          this.group.scale.setScalar(1.25 * Math.max(0.02, 1 - this.shrinkT / 0.45));
+          desired.set(0, 0, 0);
+          if (this.shrinkT >= 0.45) {
+            this.deactivate();
+            return;
+          }
+        } else {
+          desired.normalize().multiplyScalar(4.2);
         }
         break;
       }
@@ -351,6 +439,18 @@ export class Predator {
         if (this.stateT > 1.6 || pos.y < 1) this.deactivate();
         return;
       }
+    }
+
+    // Scale-in dari portal selama fase awal kemunculan (enter & awal hunt).
+    if (this.state === "enter" || this.state === "hunt") {
+      const grow = Math.min(1, this.stateT / 0.9);
+      this.group.scale.setScalar(1.25 * Math.max(0.05, grow * (2 - grow)));
+    }
+
+    // Scale-in dari portal selama fase awal kemunculan (enter & awal hunt).
+    if (this.state === "enter" || this.state === "hunt") {
+      const grow = Math.min(1, this.stateT / 0.9);
+      this.group.scale.setScalar(1.25 * Math.max(0.05, grow * (2 - grow)));
     }
 
     const responsiveness = this.state === "hunt" ? 2.2 : 3.2;

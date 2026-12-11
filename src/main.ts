@@ -1,5 +1,7 @@
-import "./style.css";
+// CSS dimuat render-blocking dari <link> di index.html (anti-FOUC);
+// sengaja tidak di-import di sini agar tidak dobel.
 import { Game } from "./game/Game";
+import { SHOP_ORDER } from "./game/types";
 
 const container = document.getElementById("game") as HTMLElement;
 const overlay = document.getElementById("overlay") as HTMLElement;
@@ -7,6 +9,20 @@ const playBtn = document.getElementById("playBtn") as HTMLButtonElement;
 const resetBtn = document.getElementById("resetBtn") as HTMLButtonElement;
 
 const game = new Game(container);
+
+// Teks urutan shop di overlay diturunkan dari SHOP_ORDER (sumber tunggal).
+const SHOP_NAMES: Record<(typeof SHOP_ORDER)[number], string> = {
+  guppy: "Guppy",
+  tetra: "Tetra",
+  angel: "Angel",
+  food: "Food",
+  engine: "Engine",
+  laser: "Laser",
+};
+const shopOrderEl = document.getElementById("shopOrderText");
+if (shopOrderEl) {
+  shopOrderEl.textContent = SHOP_ORDER.map((a, i) => `${i + 1} ${SHOP_NAMES[a]}`).join(" · ");
+}
 
 function showOverlay(resumeText: boolean): void {
   playBtn.textContent = resumeText ? "Lanjutkan bermain" : "Klik untuk bermain";
