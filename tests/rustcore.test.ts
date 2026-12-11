@@ -35,7 +35,7 @@ describe("RustCore WASM artifact", () => {
     foodsIn[3] = 1;
     foodsIn[4] = 0;
     const out = new Float32Array(RUST_MAX_FISH * OUT_STRIDE);
-    core.compute(fishIn, 1, foodsIn, 160, null, 24, 15, 19, out);
+    core.compute(fishIn, 1, foodsIn, RUST_MAX_FOOD, null, 24, 15, 19, out);
     expect(out[0]).toBeGreaterThan(0.5);
     expect(out[3]).toBeCloseTo(2.6, 5);
   });

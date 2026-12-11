@@ -103,8 +103,11 @@ bukti yang dinyatakan jujur di bawah.
 - **Referensi 2D:** direktori `~/Code/experimental-projects/fishgame`
   **tidak ada di mesin ini** (diverifikasi) — game dibangun dari deskripsi
   loop di prompt, dinyatakan terbuka sejak putaran pembuatan
-- **Snapshot git:** tag `v1-muse-ember-1.1` menandai snapshot kode panel
-  final; teks skor akhir di file ini diperbarui setelah tag tersebut
+- **Snapshot git:** tag berjenjang `v1-muse-ember-1.1` (panel awal),
+  `v2-swarm-muse-ember` (swarm improvement), `v3-final-muse-ember`
+  (tangki/portal/pet/level), `v4-final-muse-ember` (batch penutup panel R6),
+  dan `v5-docs-muse-ember` (higiene dokumen final); teks skor akhir di file
+  ini diperbarui setelah tag-tag tersebut
 
 ### Skor putaran 1 → 2 (7 grader awal)
 

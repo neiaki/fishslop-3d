@@ -73,6 +73,7 @@ src/
     Audio.ts         efek suara synth WebAudio (tanpa file audio)
     Hud.ts           DOM HUD: coin, kuota level, shop, banner, tombol sentuh
     RustCore.ts      loader WASM inti AI Rust; gagal muat -> jalur TS di Fish
+    Pets.ts          pet Stinky pengoleksi coin & Wadsworth penyambar petir
 tests/
   economy.test.ts    test bun untuk fungsi murni di types.ts
   fish.test.ts       test bun: ikan makan/tumbuh, coin dewasa, kabur predator
@@ -82,7 +83,7 @@ tests/
   predator.test.ts   test bun: state machine predator (damage/leave/HP per level)
   polish.test.ts     test bun: submarine clamp, predator gerak, burst pool
 rust/fishslop-core/  crate Rust AI ikan -> public/wasm/fishslop-core.wasm
-                     (scripts/build-wasm.sh; artefak ter-commit, 22 KB)
+                     (scripts/build-wasm.sh; artefak ter-commit, 23 KB)
 docs/                screenshot bukti benchmark (menu, gameplay, predator)
 
 prompt-3d-blender-harder.md   prompt benchmark (sumber kebenaran request)
@@ -110,6 +111,11 @@ semua pool efek reuse objek. Game harus tetap stabil pada tangki penuh
    (atau Enter) = naik level: bonus coin, predator lebih sering, kuota naik.
 6. Bila semua ikan habis dan coin < harga Guppy, beri 1 Guppy gratis
    (rescue) supaya pemain tidak soft-lock.
+7. Pet: Stinky (siput bawaan) mengumpulkan coin di lantai; Wadsworth
+   (kuda laut petir, beli 400 coin tombol `7` atau gratis setelah predator
+   pertama dikalahkan) menyambar predator otomatis. Predator masuk/keluar
+   lewat portal horizontal di dekat permukaan tangki. Ikan naik level 1–5
+   (`fishLevel`) yang memperbesar skala dan melipatgandakan coin.
 
 ## Kontrol
 
@@ -123,7 +129,7 @@ semua pool efek reuse objek. Game harus tetap stabil pada tangki penuh
 | Laser | Klik kanan / G (setelah upgrade) | tombol LASER |
 | Zoom kamera | Scroll | — |
 | Ambil egg | Enter atau sentuh egg | sentuh egg |
-| Beli dari shop | `1`–`6` (juga Numpad) | ketuk tombol shop |
+| Beli dari shop | `1`–`7` (juga Numpad) | ketuk tombol shop |
 | Pause | Esc (keluar pointer lock) | tombol bantu di HUD |
 | Mute | M | tombol mute di HUD |
 

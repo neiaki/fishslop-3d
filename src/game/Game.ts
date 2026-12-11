@@ -608,13 +608,14 @@ export class Game {
         }
       }
     } else if (this.frenzyHeat >= 1) {
-      this.hud.removeQueuedBanner("Frenzy berakhir");
       this.frenzyT = 8;
       this.frenzyHeat = 0.35;
       this.frenzyFxT = 0.4;
       this.audio.grow();
       this.effects.burst(this.sub.position, 0xfbbf24, 32, 4.5, 0.8, 0.18);
       this.hud.showBanner("FEEDING FRENZY!", "Coin ikan dewasa x2 selama 8 detik", false, 3400, 2);
+      // Setelah showBanner: item "berakhir" yang tadi tampil kini sudah terantrekan ulang — buang sekarang.
+      this.hud.removeQueuedBanner("Frenzy berakhir");
     } else {
       this.frenzyHeat = Math.max(0, this.frenzyHeat - step * 0.05);
     }

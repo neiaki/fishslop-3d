@@ -22,7 +22,7 @@ dan ringan untuk laptop.
 | Zoom kamera | `Scroll` |
 | Drop makanan | Klik kiri atau `F` |
 | Laser predator | Klik kanan atau `G` (setelah upgrade Laser) |
-| Beli dari shop | Klik tombol shop (saat mouse bebas), atau `1`–`6` kapan saja |
+| Beli dari shop | Klik tombol shop (saat mouse bebas), atau `1`–`7` kapan saja |
 | Ambil golden egg | Sentuh egg-nya atau tekan `Enter` saat kuota penuh |
 | Pause | `Esc` |
 | Mute | `M` atau tombol Suara di HUD |
@@ -45,6 +45,7 @@ naik/turun, drop, dan laser.
    | Food Dropper Lv2/Lv3 | 150 / 400 | Drop 2–3 pellet; Lv3 pellet lebih besar (tumbuh lebih cepat) |
    | Engine Lv2/Lv3 | 200 / 450 | Sub lebih cepat & responsif |
    | Laser Lv1/Lv2 | 500 / 900 | Tembak predator (klik kanan / `G`) |
+   | Wadsworth (pet) | 400 | Kuda laut petir: menyambar predator otomatis (tombol `7`). Juga bergabung gratis setelah predator pertama yang kamu kalahkan. Pet lain: Stinky (siput) selalu menemanimu mengumpulkan coin |
 
    Harga ikan naik 30% per ekor sejenis. Maksimal 42 ikan di tangki.
 4. Predator Gloop muncul berkala dari permukaan dan memburu ikan terdekat.
@@ -94,7 +95,7 @@ src/game/Input.ts    keyboard + pointer lock + sentuh
 src/game/Audio.ts    suara synth WebAudio (tanpa file audio)
 src/game/Hud.ts      DOM HUD: coin, kuota, shop, banner, tombol sentuh
 src/game/RustCore.ts loader WASM inti AI Rust (fallback TS bila gagal muat)
-rust/fishslop-core/  crate Rust: keputusan AI ikan batch per step -> WASM 22 KB
+rust/fishslop-core/  crate Rust: keputusan AI ikan batch per step -> WASM 23 KB
 docs/                screenshot bukti benchmark (menu & gameplay)
 ```
 
