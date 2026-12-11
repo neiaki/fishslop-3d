@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#062a3a" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%23065b78'/%3E%3Cellipse cx='46' cy='54' rx='30' ry='17' fill='%23f59e0b'/%3E%3Ccircle cx='62' cy='50' r='8' fill='%239be7ff' stroke='%23334155' stroke-width='3'/%3E%3Crect x='38' y='30' width='16' height='10' rx='4' fill='%23ea580c'/%3E%3Cpath d='M18 54 L6 44 L6 64 Z' fill='%23ea580c'/%3E%3C/svg%3E" />
+    <title>fishslop — submarine feeding game 3D</title>
+    <meta
+      name="description"
+      content="Game 3D ala Insaniquarium: kendalikan submarine third-person, jatuhkan makanan untuk ikan, panen coin, lawan predator."
+    />
+  </head>
+  <body>
+    <div id="game" role="application" aria-label="Game fishslop 3D"></div>
+    <div id="hud"></div>
+
+    <div id="overlay" role="dialog" aria-modal="true" aria-label="Menu fishslop">
+      <div class="panel">
+        <h1>fishslop<span class="dot">.</span></h1>
+        <p class="tagline">
+          Kamu pilot submarine kecil di dalam akuarium raksasa. Jatuhkan makanan, ikanmu tumbuh
+          dan menjatuhkan coin — kumpulkan coinnya, beli ikan baru, dan jangan sampai predator
+          mengincar ikanmu.
+        </p>
+        <div class="controls desktop-only">
+          <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span>berenang (relatif kamera)</span></div>
+          <div><kbd>Space</kbd> naik &nbsp; <kbd>C</kbd> turun &nbsp; <kbd>Shift</kbd> boost</div>
+          <div><kbd>Mouse</kbd> lihat sekeliling (third-person di belakang sub)</div>
+          <div><kbd>Klik kiri</kbd> / <kbd>F</kbd> jatuhkan makanan</div>
+          <div><kbd>Klik kanan</kbd> / <kbd>G</kbd> tembak laser <em>(upgrade di shop)</em></div>
+          <div><kbd>Scroll</kbd> zoom kamera &nbsp; <kbd>Enter</kbd> ambil egg saat kuota penuh</div>
+          <div><kbd>1</kbd>–<kbd>6</kbd> beli dari shop tanpa membuka mouse (1 Guppy · 2 Tetra · 3 Angel · 4 Food · 5 Engine · 6 Laser)</div>
+        </div>
+        <div class="controls touch-only">
+          <div>Seret layar untuk melihat sekeliling (kamera di belakang sub)</div>
+          <div>Tombol &#9650;&#9664;&#9660;&#9654; di layar = berenang &nbsp;·&nbsp; NAIK / TURUN = kedalaman</div>
+          <div><strong>DROP</strong> = jatuhkan makanan &nbsp;·&nbsp; <strong>LASER</strong> = tembak predator (setelah upgrade)</div>
+          <div>Sentuh golden egg untuk naik level &nbsp;·&nbsp; tombol <strong>Bantuan</strong> = pause &nbsp;·&nbsp; <strong>Suara</strong> = mute</div>
+          <div>Beli ikan &amp; upgrade di panel Shop (kanan bawah)</div>
+        </div>
+        <button id="playBtn" type="button">Klik untuk bermain</button>
+        <p class="hint">Esc = pause &nbsp;·&nbsp; M = mute &nbsp;·&nbsp; di HP: seret untuk melihat, tombol di layar untuk bergerak, tombol Bantuan = pause, Suara = mute</p>
+        <p><button id="resetBtn" type="button">Hapus save &amp; mulai ulang</button></p>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

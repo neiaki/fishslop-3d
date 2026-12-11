@@ -1,0 +1,527 @@
+import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { OUT_STRIDE } from "./RustCore";
+import {
+  FISH_KINDS,
+  STAGE_SCALE,
+  TANK,
+  clampToTank,
+  growthStage,
+  type FishKindDef,
+  type FishKindId,
+  type FoodItem,
+} from "./types";
+
+export interface FishContext {
+  foods: readonly FoodItem[];
+  predatorPos: THREE.Vector3 | null;
+  /** Per pellet (sejajar foods): true bila pellet sedang didekati bayi. */
+  foodBabyNear?: readonly boolean[];
+  /** Preferensi gerak berkurang: wag dekoratif diredam (keputusan AI tetap). */
+  reducedMotion?: boolean;
+  /** Desired velocity hasil inti Rust per step (stride 4 per ikan); null bila WASM tak tersedia. */
+  rustDesired?: Float32Array | null;
+  onEat: (fish: Fish) => void;
+  onGrow: (fish: Fish) => void;
+  onCoin: (pos: THREE.Vector3, value: number) => void;
+}
+
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+
+// Geometri dipakai ulang antar ikan — jangan dibuat per instance.
+const pecFinGeo = new THREE.ConeGeometry(0.2, 0.42, 4);
+const mouthGeo = new THREE.SphereGeometry(0.5, 10, 8);
+const stripeGeo = new THREE.SphereGeometry(0.5, 12, 10);
+const eyeGeo = new THREE.SphereGeometry(0.09, 10, 8);
+const eyeMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.25 });
+const highlightGeo = new THREE.SphereGeometry(0.032, 8, 6);
+const highlightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const mouthMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.6 });
+
+/**
+ * Badan fusiform dari profil LatheGeometry: moncong di ujung profil atas,
+ * menyempit ke peduncle ekor di bawah — siluet ikan sungguhan, bukan bola.
+ * Profil adalah pasangan [radius, sepanjang sumbu] dengan sumbu diputar ke +X.
+ */
+function latheBodyGeo(profile: Array<[number, number]>): THREE.LatheGeometry {
+  const pts = profile.map(([r, y]) => new THREE.Vector2(Math.max(0.001, r), y));
+  const geo = new THREE.LatheGeometry(pts, 24);
+  geo.rotateZ(-Math.PI / 2); // +Y profil (arah kepala) -> +X
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const BODY_GEO: Record<FishKindId, { geo: THREE.LatheGeometry; maxDiam: number; span: number }> = {
+  guppy: {
+    geo: latheBodyGeo([
+      [0.05, -0.6], [0.13, -0.48], [0.2, -0.3], [0.27, -0.08],
+      [0.3, 0.14], [0.26, 0.34], [0.16, 0.5], [0.03, 0.6],
+    ]),
+    maxDiam: 0.6,
+    span: 1.2,
+  },
+  tetra: {
+    geo: latheBodyGeo([
+      [0.04, -0.6], [0.1, -0.48], [0.16, -0.3], [0.22, -0.08],
+      [0.24, 0.14], [0.2, 0.34], [0.12, 0.5], [0.02, 0.6],
+    ]),
+    maxDiam: 0.48,
+    span: 1.2,
+  },
+  angel: {
+    geo: latheBodyGeo([
+      [0.05, -0.55], [0.12, -0.4], [0.24, -0.18], [0.34, 0.08],
+      [0.36, 0.26], [0.28, 0.44], [0.14, 0.56], [0.02, 0.62],
+    ]),
+    maxDiam: 0.72,
+    span: 1.17,
+  },
+};
+
+/** Ekor per jenis: kipas membulat (guppy), garpu (tetra), panjang (angel). */
+function tailShapeGeo(kind: FishKindId): THREE.ShapeGeometry {
+  const s = new THREE.Shape();
+  if (kind === "guppy") {
+    s.moveTo(0, 0);
+    s.quadraticCurveTo(-0.5, 0.44, -0.64, 0.16);
+    s.quadraticCurveTo(-0.52, 0, -0.64, -0.16);
+    s.quadraticCurveTo(-0.5, -0.44, 0, 0);
+  } else if (kind === "tetra") {
+    s.moveTo(0, 0.07);
+    s.lineTo(-0.58, 0.38);
+    s.lineTo(-0.4, 0);
+    s.lineTo(-0.58, -0.38);
+    s.lineTo(0, -0.07);
+    s.closePath();
+  } else {
+    s.moveTo(0, 0.1);
+    s.lineTo(-0.52, 0.32);
+    s.lineTo(-0.44, 0);
+    s.lineTo(-0.52, -0.32);
+    s.lineTo(0, -0.1);
+    s.closePath();
+  }
+  return new THREE.ShapeGeometry(s);
+}
+
+const TAIL_GEO: Record<FishKindId, THREE.ShapeGeometry> = {
+  guppy: tailShapeGeo("guppy"),
+  tetra: tailShapeGeo("tetra"),
+  angel: tailShapeGeo("angel"),
+};
+
+/** Sirip punggung segitiga mengikuti lengkung tulang punggung. */
+const DORSAL_SHAPE_GEO: THREE.ShapeGeometry = (() => {
+  const s = new THREE.Shape();
+  s.moveTo(0.22, 0);
+  s.quadraticCurveTo(0.02, 0.3, -0.12, 0.32);
+  s.quadraticCurveTo(-0.3, 0.18, -0.34, 0.02);
+  s.closePath();
+  return new THREE.ShapeGeometry(s);
+})();
+
+interface KindVisual {
+  body: [number, number, number]; // dimensi desain (panjang, tinggi, lebar) badan lathe
+  tailScale: number;
+  veil: boolean;
+}
+
+const VISUALS: Record<FishKindId, KindVisual> = {
+  guppy: { body: [1.2, 0.62, 0.36], tailScale: 1.35, veil: false },
+  tetra: { body: [0.98, 0.55, 0.3], tailScale: 0.95, veil: false },
+  angel: { body: [0.95, 1.18, 0.3], tailScale: 1.0, veil: true },
+};
+
+/**
+ * Ikan prosedural (menghadap +X) dengan AI sederhana tapi hidup:
+ * cari pellet terdekat, makan & tumbuh, kabur dari predator, berkeliaran,
+ * dan menjatuhkan coin saat dewasa. Pemisahan antar-ikan ditangani Game.
+ */
+export class Fish {
+  readonly kindId: FishKindId;
+  readonly def: FishKindDef;
+  readonly group = new THREE.Group();
+  private model = new THREE.Group();
+  private tailPivot = new THREE.Group();
+  private veilBottom: THREE.Mesh | null = null;
+  private veilTop: THREE.Mesh | null = null;
+  private pecL: THREE.Group | null = null;
+  private pecR: THREE.Group | null = null;
+  private bodyMat: THREE.MeshStandardMaterial;
+  private finMat: THREE.MeshStandardMaterial;
+  /** Material/geometri per-instance lain (belly, tail, stripe, veil) untuk dispose. */
+  private extraMats: THREE.Material[] = [];
+  private extraGeos: THREE.BufferGeometry[] = [];
+
+  readonly velocity = new THREE.Vector3();
+  /** Indeks ikan pada buffer batch Rust step ini; diisi Game tiap step. */
+  rustIndex = -1;
+  private dirVec = new THREE.Vector3(1, 0, 0);
+  eaten = 0;
+  stage = 0;
+  private coinCd: number;
+  private wanderTarget = new THREE.Vector3();
+  private wanderT = 0;
+  private phase = Math.random() * Math.PI * 2;
+  private scalePulse = 0;
+  private tmpQ = new THREE.Quaternion();
+  private tmpV = new THREE.Vector3();
+  private tmpV2 = new THREE.Vector3();
+  private tmpDesired = new THREE.Vector3();
+
+  constructor(kindId: FishKindId, pos: THREE.Vector3, colorHex: number) {
+    this.kindId = kindId;
+    this.def = FISH_KINDS[kindId];
+    const vis = VISUALS[kindId];
+    const [len, hgt, wid] = vis.body;
+
+    this.bodyMat = new THREE.MeshStandardMaterial({
+      color: colorHex,
+      roughness: 0.42,
+      metalness: 0.12,
+      emissive: colorHex,
+      emissiveIntensity: 0.12,
+    });
+    this.finMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(colorHex).multiplyScalar(0.75),
+      roughness: 0.55,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    // Badan fusiform lathe: panjang/tinggi/lebar menyamai dimensi desain.
+    const bodyDef = BODY_GEO[kindId];
+    const body = new THREE.Mesh(bodyDef.geo, this.bodyMat);
+    body.scale.set((len * 1.05) / bodyDef.span, hgt / bodyDef.maxDiam, wid / bodyDef.maxDiam);
+    body.castShadow = true;
+    this.model.add(body);
+
+    // Perut lebih terang di bagian bawah badan (dua-warna).
+    const bellyMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(colorHex).lerp(new THREE.Color(0xffffff), 0.5),
+      roughness: 0.55,
+    });
+    this.extraMats.push(bellyMat);
+    const belly = new THREE.Mesh(bodyDef.geo, bellyMat);
+    belly.scale.set(body.scale.x * 0.99, body.scale.y * 0.78, body.scale.z * 0.97);
+    belly.position.y = -hgt * 0.14;
+    this.model.add(belly);
+
+    // Ekor berbentuk per jenis pada pivot supaya bisa bergoyang (wag).
+    const tailMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(colorHex).lerp(new THREE.Color(0xffffff), 0.2),
+      emissive: colorHex,
+      emissiveIntensity: 0.25,
+      roughness: 0.5,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.extraMats.push(tailMat);
+    const tail = new THREE.Mesh(TAIL_GEO[kindId], tailMat);
+    tail.scale.setScalar(vis.tailScale);
+    tail.position.x = -0.04;
+    this.tailPivot.add(tail);
+    this.tailPivot.position.set(-len * 0.48, 0, 0);
+    this.model.add(this.tailPivot);
+
+    // Sirip punggung segitiga mengikuti tulang punggung.
+    const dorsal = new THREE.Mesh(DORSAL_SHAPE_GEO, this.finMat);
+    dorsal.position.set(len * 0.16, hgt * 0.36, 0);
+    dorsal.scale.set(kindId === "angel" ? 1.6 : 1.15, kindId === "angel" ? 1.35 : 1, 1);
+    this.model.add(dorsal);
+
+    // Sirip dada kecil di kedua sisi, pada pivot supaya bisa mengepak.
+    for (const side of [-1, 1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set(len * 0.12, -hgt * 0.12, side * (wid / 2));
+      const fin = new THREE.Mesh(pecFinGeo, this.finMat);
+      fin.position.set(0, 0, side * 0.14);
+      fin.rotation.set(side * 1.9, 0, -0.7);
+      fin.scale.set(0.8, 0.8, 0.15);
+      pivot.add(fin);
+      this.model.add(pivot);
+      if (side < 0) this.pecL = pivot;
+      else this.pecR = pivot;
+    }
+
+    // Mata & highlight digabung jadi 2 mesh total (bukan 4) untuk menekan draw call.
+    const eyeParts = [-1, 1].map((side) =>
+      eyeGeo.clone().translate(len * 0.3, hgt * 0.14, side * wid * 0.4),
+    );
+    const eyesMerged = mergeGeometries(eyeParts);
+    eyeParts.forEach((g) => g.dispose());
+    if (eyesMerged) {
+      this.extraGeos.push(eyesMerged);
+      this.model.add(new THREE.Mesh(eyesMerged, eyeMat));
+    }
+    const hlParts = [-1, 1].map((side) =>
+      highlightGeo.clone().translate(len * 0.3 + 0.035, hgt * 0.14 + 0.035, side * (wid * 0.4 + 0.055)),
+    );
+    const hlMerged = mergeGeometries(hlParts);
+    hlParts.forEach((g) => g.dispose());
+    if (hlMerged) {
+      this.extraGeos.push(hlMerged);
+      this.model.add(new THREE.Mesh(hlMerged, highlightMat));
+    }
+    const mouth = new THREE.Mesh(mouthGeo, mouthMat);
+    mouth.scale.set(0.1, 0.12, 0.16);
+    mouth.position.set(len * 0.5, -hgt * 0.05, 0);
+    this.model.add(mouth);
+
+    // Garis neon khas Neon Tetra.
+    if (kindId === "tetra") {
+      const stripeMat = new THREE.MeshStandardMaterial({
+        color: 0x67e8f9,
+        emissive: 0x22d3ee,
+        emissiveIntensity: 1.1,
+        roughness: 0.4,
+      });
+      this.extraMats.push(stripeMat);
+      const stripe = new THREE.Mesh(stripeGeo, stripeMat);
+      // Garis neon longitudinal kepala->ekor (bukan cincin melintang).
+      stripe.scale.set(len * 0.82, hgt * 0.22, wid * 1.06);
+      stripe.position.set(len * 0.02, hgt * 0.18, 0);
+      this.model.add(stripe);
+      const tailStripeMat = new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        emissive: 0xef4444,
+        emissiveIntensity: 0.9,
+        roughness: 0.5,
+      });
+      this.extraMats.push(tailStripeMat);
+      const tailStripe = new THREE.Mesh(stripeGeo, tailStripeMat);
+      tailStripe.scale.set(len * 0.16, hgt * 0.2, wid * 1.06);
+      tailStripe.position.set(-len * 0.36, -hgt * 0.04, 0);
+      this.model.add(tailStripe);
+    }
+
+    // Tirai sirip panjang khas Angelfish: segitiga menjuntai ke belakang
+    // dari punggung (atas) dan perut (bawah), bukan persegi translusen.
+    if (vis.veil) {
+      const veilMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(colorHex).lerp(new THREE.Color(0xffffff), 0.45),
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        roughness: 0.6,
+      });
+      this.extraMats.push(veilMat);
+      const shape = new THREE.Shape();
+      shape.moveTo(0.12, 0.3);
+      shape.lineTo(-0.95, 0.08);
+      shape.lineTo(-0.78, -0.24);
+      shape.lineTo(0.05, -0.16);
+      shape.closePath();
+      const veilGeo = new THREE.ShapeGeometry(shape);
+      this.extraGeos.push(veilGeo);
+      const veilTop = new THREE.Mesh(veilGeo, veilMat);
+      veilTop.position.set(-len * 0.05, hgt * 0.3, 0);
+      this.model.add(veilTop);
+      const veilBot = new THREE.Mesh(veilGeo, veilMat);
+      veilBot.position.set(-len * 0.05, -hgt * 0.3, 0);
+      veilBot.scale.y = -1;
+      this.model.add(veilBot);
+      this.veilBottom = veilBot;
+      this.veilTop = veilTop;
+    }
+
+    this.group.add(this.model);
+    this.group.position.copy(pos);
+    this.group.scale.setScalar(this.def.size * STAGE_SCALE[0]);
+    this.coinCd = 3 + Math.random() * 4;
+    this.pickWanderTarget();
+  }
+
+  get position(): THREE.Vector3 {
+    return this.group.position;
+  }
+
+  /** Posisi kepala (mulut) — dipakai untuk cek makan. */
+  headPos(out: THREE.Vector3): THREE.Vector3 {
+    const reach = 0.55 * this.group.scale.x;
+    return out.copy(this.position).addScaledVector(this.dirVec, reach);
+  }
+
+  /** Target berkeliaran saat ini — diisi ke buffer batch Rust oleh Game. */
+  wanderTargetPos(out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(this.wanderTarget);
+  }
+
+  private pickWanderTarget(): void {
+    this.wanderTarget.set(
+      (Math.random() - 0.5) * (TANK.halfX * 2 - 6),
+      2 + Math.random() * (TANK.height - 4),
+      (Math.random() - 0.5) * (TANK.halfZ * 2 - 5),
+    );
+    this.wanderT = 3 + Math.random() * 3;
+    if (this.wanderTarget.distanceToSquared(this.position) < 9) {
+      this.wanderTarget.x *= -0.7;
+      this.wanderTarget.z *= -0.7;
+    }
+  }
+
+  update(dt: number, time: number, ctx: FishContext): void {
+    const pos = this.position;
+    const stageSpeed = 0.85 + this.stage * 0.18;
+    const desired = this.tmpDesired.set(0, 0, 0);
+    let responsiveness = 2.6;
+
+    // Wander di-tick Game sebagai pre-pass sebelum buffer Rust disnapshot,
+    // sehingga jalur Rust & TS membaca target yang sama pada step ini.
+    const rustDesired = ctx.rustDesired;
+    if (rustDesired && this.rustIndex >= 0) {
+      // Jalur Rust: desired velocity + responsivitas dari inti WASM batch.
+      const o = this.rustIndex * OUT_STRIDE;
+      desired.set(rustDesired[o], rustDesired[o + 1], rustDesired[o + 2]);
+      responsiveness = rustDesired[o + 3];
+    } else {
+      // Jalur TypeScript murni (fallback bila WASM tidak tersedia).
+      const speed = this.def.speed * stageSpeed;
+      const predDistSq = ctx.predatorPos ? pos.distanceToSquared(ctx.predatorPos) : Infinity;
+
+      if (ctx.predatorPos && predDistSq < 8.5 * 8.5) {
+        // Kabur menjauhi predator, sedikit ke atas untuk menghindari sudut mati.
+        desired.copy(pos).sub(ctx.predatorPos);
+        desired.y += 1.2;
+        desired.normalize().multiplyScalar(this.def.speed * 1.6 * stageSpeed);
+        responsiveness = 6;
+      } else {
+        // Cari pellet aktif terdekat dalam radius tangki yang diperluas.
+        let bestFood: FoodItem | null = null;
+        let bestDist = 13 * 13;
+        const head = this.headPos(this.tmpV2);
+        for (let fi = 0; fi < ctx.foods.length; fi++) {
+          const food = ctx.foods[fi];
+          if (!food.active) continue;
+          // Ikan dewasa mengalah: jangan rebut pellet yang sedang didekati bayi
+          // (flag foodBabyNear dihitung sekali per step oleh Game).
+          if (this.stage >= 2 && ctx.foodBabyNear?.[fi]) continue;
+          const d = head.distanceToSquared(food.position);
+          if (d < bestDist) {
+            bestDist = d;
+            bestFood = food;
+          }
+        }
+        if (bestFood) {
+          desired.copy(bestFood.position).sub(pos);
+          const dist = desired.length();
+          const seekFactor = dist < 1.6 ? 0.55 : this.stage >= 2 ? 0.7 : 1;
+          desired.normalize().multiplyScalar(speed * seekFactor);
+        } else {
+          desired.copy(this.wanderTarget).sub(pos);
+          if (desired.lengthSq() > 0.001) desired.normalize().multiplyScalar(speed * 0.55);
+          else desired.set(0, 0, 0);
+        }
+      }
+
+      // Soft steering menjauhi dinding supaya ikan tidak mentok kaca.
+      const m = 3;
+      if (pos.x < -TANK.halfX + m) desired.x += (m - (pos.x + TANK.halfX)) * speed * 0.9;
+      if (pos.x > TANK.halfX - m) desired.x -= (m - (TANK.halfX - pos.x)) * speed * 0.9;
+      if (pos.z < -TANK.halfZ + m) desired.z += (m - (pos.z + TANK.halfZ)) * speed * 0.9;
+      if (pos.z > TANK.halfZ - m) desired.z -= (m - (TANK.halfZ - pos.z)) * speed * 0.9;
+      if (pos.y < 1.6) desired.y += (1.6 - pos.y) * speed;
+      if (pos.y > TANK.height - 1.6) desired.y -= (pos.y - (TANK.height - 1.6)) * speed;
+    }
+
+    this.velocity.lerp(desired, 1 - Math.exp(-responsiveness * dt));
+    pos.addScaledVector(this.velocity, dt);
+    clampToTank(pos, 0.8);
+
+    const spd = this.velocity.length();
+    if (spd > 0.15) {
+      this.tmpV.copy(this.velocity).multiplyScalar(1 / spd);
+      this.dirVec.lerp(this.tmpV, 1 - Math.exp(-7 * dt)).normalize();
+      this.tmpQ.setFromUnitVectors(X_AXIS, this.dirVec);
+      this.group.quaternion.slerp(this.tmpQ, 1 - Math.exp(-10 * dt));
+    }
+
+    // Goyangan ekor & badan mengikuti kecepatan (direduksi saat reduced-motion).
+    const wagScale = ctx.reducedMotion ? 0.3 : 1;
+    const wagFreq = 5 + spd * 2.4;
+    const wagAmp = (0.3 + Math.min(0.4, spd * 0.06)) * wagScale;
+    this.tailPivot.rotation.y = Math.sin(time * wagFreq + this.phase) * wagAmp;
+    this.model.rotation.y = Math.sin(time * wagFreq + this.phase) * 0.09 * wagScale;
+    if (this.veilBottom && this.veilTop) {
+      this.veilBottom.rotation.y = Math.sin(time * wagFreq + this.phase + 0.7) * 0.35 * wagScale;
+      this.veilTop.rotation.y = -Math.sin(time * wagFreq + this.phase + 0.7) * 0.35 * wagScale;
+    }
+    if (this.pecL && this.pecR) {
+      const flapPec = Math.sin(time * wagFreq + this.phase - 0.9) * wagScale;
+      this.pecL.rotation.x = -0.3 - flapPec * 0.5;
+      this.pecR.rotation.x = 0.3 + flapPec * 0.5;
+    }
+
+    // Makan: cek kepala menyentuh pellet.
+    const head = this.headPos(this.tmpV2);
+    const eatRadius = 0.5 + this.def.size * 0.45 * this.stageScale();
+    for (let fi = 0; fi < ctx.foods.length; fi++) {
+      const food = ctx.foods[fi];
+      if (!food.active) continue;
+      // Konsisten dengan pencarian: dewasa juga tidak merebut gigitan bayi.
+      if (this.stage >= 2 && ctx.foodBabyNear?.[fi]) continue;
+      if (head.distanceToSquared(food.position) < eatRadius * eatRadius) {
+        food.active = false;
+        this.eaten += food.bites;
+        ctx.onEat(this);
+        const ns = growthStage(this.eaten);
+        if (ns > this.stage) {
+          this.stage = ns;
+          this.scalePulse = 1;
+          ctx.onGrow(this);
+        }
+        break;
+      }
+    }
+
+    // Ikan dewasa menjatuhkan coin secara berkala.
+    if (this.stage >= 2) {
+      this.coinCd -= dt;
+      if (this.coinCd <= 0) {
+        this.coinCd = this.def.coinInterval * (0.7 + Math.random() * 0.7);
+        const dropPos = this.tmpV.copy(pos);
+        dropPos.y -= 0.5 * this.stageScale();
+        ctx.onCoin(dropPos, this.def.coinValue);
+      }
+    }
+
+    // Skala tumbuh mulus + pulse sesaat saat naik tahap.
+    this.scalePulse *= Math.exp(-5 * dt);
+    const targetScale = this.def.size * STAGE_SCALE[this.stage] * (1 + this.scalePulse * 0.3);
+    const cur = this.group.scale.x;
+    this.group.scale.setScalar(cur + (targetScale - cur) * Math.min(1, dt * 5));
+  }
+
+  stageScale(): number {
+    return STAGE_SCALE[this.stage];
+  }
+
+  /** Tick berkeliaran per step — dipanggil Game sebagai pre-pass sebelum snapshot Rust. */
+  tickWander(dt: number): void {
+    this.wanderT -= dt;
+    if (this.wanderT <= 0 || this.position.distanceToSquared(this.wanderTarget) < 1.2) {
+      this.pickWanderTarget();
+    }
+  }
+
+  /** Pulihkan gigitan dari save agar ikan dewasa tetap dewasa setelah reload. */
+  restoreEaten(bites: number): void {
+    this.eaten = Math.min(9999, Math.max(0, Math.floor(bites)));
+    this.stage = growthStage(this.eaten);
+    this.group.scale.setScalar(this.def.size * STAGE_SCALE[this.stage]);
+    this.coinCd = 3 + Math.random() * 4;
+  }
+
+  dispose(scene: THREE.Scene): void {
+    scene.remove(this.group);
+    this.bodyMat.dispose();
+    this.finMat.dispose();
+    for (const m of this.extraMats) m.dispose();
+    for (const g of this.extraGeos) g.dispose();
+  }
+}

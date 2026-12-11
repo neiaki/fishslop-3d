@@ -1,0 +1,365 @@
+import {
+  FISH_KINDS,
+  SHOP_ORDER,
+  UPGRADES,
+  fishCost,
+  quotaForLevel,
+  upgradeCost,
+  type FishKindId,
+  type UpgradeDef,
+} from "./types";
+
+export interface HudCallbacks {
+  onBuyFish: (kind: FishKindId) => void;
+  onBuyUpgrade: (id: UpgradeDef["id"]) => void;
+  onEgg: () => void;
+  onMuteToggle: () => void;
+  onHelp: () => void;
+  onTouch: (key: string, down: boolean) => void;
+}
+
+export interface HudState {
+  coins: number;
+  level: number;
+  quotaCur: number;
+  quotaNeed: number;
+  fishCount: number;
+  counts: Record<FishKindId, number>;
+  /** 0..1 kesiapan drop makanan (1 = siap). */
+  foodFrac: number;
+  foodLevel: number;
+  engineLevel: number;
+  laserLevel: number;
+  eggReady: boolean;
+  muted: boolean;
+  /** Arah relatif egg terhadap kamera dalam derajat (0 = lurus depan), null bila egg terlihat/tidak siap. */
+  eggDirDeg: number | null;
+}
+
+interface BannerItem {
+  main: string;
+  sub: string;
+  danger: boolean;
+  durMs: number;
+  priority: number;
+}
+
+/** HUD DOM murni: topbar statistik, shop, banner, kontrol sentuh. */
+export class Hud {
+  private coinsEl: HTMLElement;
+  private coinsStatEl: HTMLElement;
+  private levelEl: HTMLElement;
+  private quotaTextEl: HTMLElement;
+  private quotaFillEl: HTMLElement;
+  private fishEl: HTMLElement;
+  private foodFillEl: HTMLElement;
+  private eggBtn: HTMLButtonElement;
+  private muteBtn: HTMLButtonElement;
+  private bannerEl: HTMLElement;
+  private bannerMainEl: HTMLElement;
+  private bannerSubEl: HTMLElement;
+  private bannerTimer = 0;
+  private currentPriority = 0;
+  private currentItem: BannerItem | null = null;
+  private bannerQueue: BannerItem[] = [];
+  private quotaBarEl: HTMLElement;
+  private foodBarEl: HTMLElement;
+  private eggDirEl: HTMLElement;
+  private eggArrowEl: HTMLElement;
+
+  private fishBtns = new Map<FishKindId, { btn: HTMLButtonElement; cost: HTMLElement; owned: HTMLElement }>();
+  private upgradeBtns = new Map<UpgradeDef["id"], { btn: HTMLButtonElement; cost: HTMLElement; desc: HTMLElement; name: HTMLElement }>();
+
+  private lastCoins = -1;
+  private lastLevel = -1;
+  private lastQuotaCur = -1;
+  private lastQuotaNeed = -1;
+  private lastFish = -1;
+  private lastEgg = false;
+  private lastMuted = false;
+  private lastShopKey = "";
+
+  constructor(root: HTMLElement, cb: HudCallbacks) {
+    root.innerHTML = `
+      <div class="crosshair"></div>
+      <div class="topbar">
+        <div class="stat coins" id="statCoins">
+          <span class="coin-icon"></span>
+          <span class="value" id="coinsVal" aria-live="polite" aria-label="Jumlah coin">0</span>
+        </div>
+        <div class="stat quota">
+          <div class="row"><span class="label" id="levelLbl">Level 1</span><span class="label" id="quotaTxt">0/75</span></div>
+          <div class="quota-bar" id="quotaBar" role="progressbar" aria-label="Kemajuan kuota level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="quota-fill" id="quotaFill"></div></div>
+        </div>
+        <div class="stat"><span class="label">Ikan</span><span class="value" id="fishVal">0</span></div>
+        <div class="stat foodcd">
+          <span class="label">Makanan</span>
+          <div class="foodcd-bar" id="foodBar" role="progressbar" aria-label="Kesiapan makanan" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div class="foodcd-fill" id="foodFill"></div></div>
+        </div>
+      </div>
+      <div class="hud-actions">
+        <button class="icon-btn" id="eggBtn" type="button">Ambil Egg (Enter)</button>
+        <button class="icon-btn" id="muteBtn" type="button" aria-pressed="false">Suara: ON</button>
+        <button class="icon-btn" id="helpBtn" type="button">Bantuan</button>
+      </div>
+      <div class="banner" id="banner" aria-live="polite" aria-atomic="true">
+        <div class="main"></div>
+        <div class="sub"></div>
+      </div>
+      <div class="egg-dir" id="eggDir" aria-hidden="true"><span id="eggArrow">&#8593;</span> EGG</div>
+      <aside class="shop" id="shop" aria-label="Shop">
+        <h2>Shop · tombol 1–6</h2>
+        <div id="shopFish"></div>
+        <div id="shopUpgrades"></div>
+      </aside>
+      <div class="touch-controls">
+        <div class="touch-cluster dpad">
+          <span></span><button class="touch-btn" data-touch="forward" type="button" aria-label="Maju">&#9650;</button><span></span>
+          <button class="touch-btn" data-touch="left" type="button" aria-label="Kiri">&#9664;</button>
+          <button class="touch-btn" data-touch="back" type="button" aria-label="Mundur">&#9660;</button>
+          <button class="touch-btn" data-touch="right" type="button" aria-label="Kanan">&#9654;</button>
+        </div>
+        <div class="touch-cluster vertical">
+          <button class="touch-btn small" data-touch="up" type="button" aria-label="Naik">NAIK</button>
+          <button class="touch-btn small" data-touch="down" type="button" aria-label="Turun">TURUN</button>
+        </div>
+        <div class="touch-cluster actions">
+          <button class="touch-btn small" data-touch="drop" type="button" aria-label="DROP — jatuhkan makanan">DROP</button>
+          <button class="touch-btn small" data-touch="laser" type="button" aria-label="LASER — tembak laser">LASER</button>
+        </div>
+      </div>
+    `;
+
+    const $ = <T extends HTMLElement = HTMLElement>(sel: string) => root.querySelector(sel) as T;
+    this.coinsEl = $("#coinsVal");
+    this.coinsStatEl = $("#statCoins");
+    this.levelEl = $("#levelLbl");
+    this.quotaTextEl = $("#quotaTxt");
+    this.quotaFillEl = $("#quotaFill");
+    this.fishEl = $("#fishVal");
+    this.foodFillEl = $("#foodFill");
+    this.eggBtn = $("#eggBtn") as HTMLButtonElement;
+    this.muteBtn = $("#muteBtn") as HTMLButtonElement;
+    this.bannerEl = $("#banner");
+    this.bannerMainEl = $("#banner .main");
+    this.bannerSubEl = $("#banner .sub");
+    this.quotaTextEl.textContent = `0/${quotaForLevel(1)}`;
+    this.quotaBarEl = $("#quotaBar");
+    this.foodBarEl = $("#foodBar");
+    this.eggDirEl = $("#eggDir");
+    this.eggArrowEl = $("#eggArrow");
+    // Label tombol egg adaptif: perangkat sentuh tidak punya tombol Enter.
+    if (window.matchMedia("(pointer: coarse)").matches) {
+      this.eggBtn.textContent = "Ambil Egg";
+    }
+
+    this.eggBtn.addEventListener("click", () => cb.onEgg());
+    this.muteBtn.addEventListener("click", () => cb.onMuteToggle());
+    $("#helpBtn").addEventListener("click", () => cb.onHelp());
+
+    // Tombol beli ikan.
+    const fishWrap = $("#shopFish");
+    (Object.keys(FISH_KINDS) as FishKindId[]).forEach((kind) => {
+      const def = FISH_KINDS[kind];
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "shop-item";
+      btn.innerHTML = `
+        <span class="name"><kbd>${SHOP_ORDER.indexOf(kind) + 1}</kbd> ${def.name} <span class="owned"></span></span>
+        <span class="desc">${def.blurb}</span>
+        <span class="cost"></span>`;
+      btn.addEventListener("click", () => cb.onBuyFish(kind));
+      fishWrap.appendChild(btn);
+      this.fishBtns.set(kind, {
+        btn,
+        cost: btn.querySelector(".cost") as HTMLElement,
+        owned: btn.querySelector(".owned") as HTMLElement,
+      });
+    });
+
+    // Tombol upgrade.
+    const upWrap = $("#shopUpgrades");
+    UPGRADES.forEach((def) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "shop-item";
+      btn.innerHTML = `
+        <span class="name"><kbd>${SHOP_ORDER.indexOf(def.id) + 1}</kbd> ${def.name}</span>
+        <span class="desc"></span>
+        <span class="cost"></span>`;
+      btn.addEventListener("click", () => cb.onBuyUpgrade(def.id));
+      upWrap.appendChild(btn);
+      this.upgradeBtns.set(def.id, {
+        btn,
+        cost: btn.querySelector(".cost") as HTMLElement,
+        desc: btn.querySelector(".desc") as HTMLElement,
+        name: btn.querySelector(".name") as HTMLElement,
+      });
+    });
+
+    // Tombol sentuh: tekan-lepas meng-set flag di Input lewat callback.
+    root.querySelectorAll<HTMLButtonElement>("[data-touch]").forEach((btn) => {
+      const key = btn.dataset.touch as string;
+      const press = (e: Event) => {
+        e.preventDefault();
+        // Tangkap pointer agar geseran kecil jempol tidak melepas tombol.
+        try {
+          btn.setPointerCapture((e as PointerEvent).pointerId);
+        } catch {
+          // Pointer sudah lepas; handler up/cancel tetap membersihkan.
+        }
+        btn.classList.add("held");
+        cb.onTouch(key, true);
+      };
+      const release = (e: Event) => {
+        e.preventDefault();
+        btn.classList.remove("held");
+        cb.onTouch(key, false);
+      };
+      btn.addEventListener("pointerdown", press);
+      btn.addEventListener("pointerup", release);
+      btn.addEventListener("pointerleave", release);
+      btn.addEventListener("pointercancel", release);
+      btn.addEventListener("lostpointercapture", release);
+      btn.addEventListener("contextmenu", (e) => e.preventDefault());
+    });
+  }
+
+  /**
+   * Banner berprioritas dengan antrean: danger=3, info penting=2, info=1.
+   * Pesan berprioritas lebih tinggi menimpa yang tampil; yang lebih rendah
+   * diantrekan (bukan dibuang) dan tampil setelahnya.
+   */
+  showBanner(main: string, sub = "", danger = false, durMs = 3400, priority?: number): void {
+    const prio = priority ?? (danger ? 3 : 1);
+    if (this.bannerEl.classList.contains("show") && prio < this.currentPriority) {
+      this.enqueueBanner({ main, sub, danger, durMs, priority: prio });
+      return;
+    }
+    this.displayBanner({ main, sub, danger, durMs, priority: prio });
+  }
+
+  private enqueueBanner(item: BannerItem): void {
+    this.bannerQueue.push(item);
+    if (this.bannerQueue.length > 4) {
+      let worst = 0;
+      for (let i = 1; i < this.bannerQueue.length; i++) {
+        if (this.bannerQueue[i].priority < this.bannerQueue[worst].priority) worst = i;
+      }
+      this.bannerQueue.splice(worst, 1);
+    }
+  }
+
+  private displayBanner(item: BannerItem): void {
+    // Item yang tergeser oleh prioritas lebih tinggi diantrekan ulang, bukan dibuang.
+    if (this.currentItem && this.bannerEl.classList.contains("show") && item.priority > this.currentPriority) {
+      this.enqueueBanner(this.currentItem);
+    }
+    this.currentPriority = item.priority;
+    this.currentItem = item;
+    this.bannerEl.setAttribute("aria-live", item.danger ? "assertive" : "polite");
+    this.bannerMainEl.textContent = item.main;
+    this.bannerSubEl.textContent = item.sub;
+    this.bannerEl.classList.toggle("danger", item.danger);
+    this.bannerEl.classList.add("show");
+    window.clearTimeout(this.bannerTimer);
+    this.bannerTimer = window.setTimeout(() => {
+      this.bannerEl.classList.remove("show");
+      this.bannerMainEl.textContent = "";
+      this.bannerSubEl.textContent = "";
+      this.currentItem = null;
+      this.currentPriority = 0;
+      // Tampilkan item antrean berprioritas tertinggi berikutnya.
+      if (this.bannerQueue.length > 0) {
+        let best = 0;
+        for (let i = 1; i < this.bannerQueue.length; i++) {
+          if (this.bannerQueue[i].priority > this.bannerQueue[best].priority) best = i;
+        }
+        const next = this.bannerQueue.splice(best, 1)[0];
+        this.displayBanner(next);
+      }
+    }, item.durMs);
+  }
+
+  pulseCoins(): void {
+    this.coinsStatEl.classList.remove("pulse");
+    void this.coinsStatEl.offsetWidth; // restart animasi CSS
+    this.coinsStatEl.classList.add("pulse");
+  }
+
+  update(s: HudState): void {
+    if (s.coins !== this.lastCoins) {
+      this.lastCoins = s.coins;
+      this.coinsEl.textContent = String(s.coins);
+    }
+    if (s.level !== this.lastLevel) {
+      this.lastLevel = s.level;
+      this.levelEl.textContent = `Level ${s.level}`;
+    }
+    if (s.quotaCur !== this.lastQuotaCur || s.quotaNeed !== this.lastQuotaNeed) {
+      this.lastQuotaCur = s.quotaCur;
+      this.lastQuotaNeed = s.quotaNeed;
+      this.quotaTextEl.textContent = `${Math.min(s.quotaCur, s.quotaNeed)}/${s.quotaNeed}`;
+      const frac = s.quotaNeed > 0 ? Math.min(1, s.quotaCur / s.quotaNeed) : 0;
+      this.quotaFillEl.style.width = `${frac * 100}%`;
+      this.quotaFillEl.classList.toggle("full", frac >= 1);
+      this.quotaBarEl.setAttribute("aria-valuenow", String(Math.round(frac * 100)));
+    }
+    if (s.fishCount !== this.lastFish) {
+      this.lastFish = s.fishCount;
+      this.fishEl.textContent = String(s.fishCount);
+    }
+    const foodPct = Math.round(Math.min(1, Math.max(0, s.foodFrac)) * 100);
+    this.foodFillEl.style.width = `${foodPct}%`;
+    this.foodBarEl.setAttribute("aria-valuenow", String(foodPct));
+
+    if (s.eggReady !== this.lastEgg) {
+      this.lastEgg = s.eggReady;
+      this.eggBtn.style.display = s.eggReady ? "block" : "none";
+    }
+    if (s.muted !== this.lastMuted) {
+      this.lastMuted = s.muted;
+      this.muteBtn.textContent = s.muted ? "Suara: OFF" : "Suara: ON";
+      this.muteBtn.setAttribute("aria-pressed", String(s.muted));
+    }
+
+    if (s.eggDirDeg === null) {
+      this.eggDirEl.style.display = "none";
+    } else {
+      this.eggDirEl.style.display = "flex";
+      this.eggArrowEl.style.transform = `rotate(${Math.round(s.eggDirDeg)}deg)`;
+    }
+
+    // Refresh harga & status tombol shop hanya bila hal yang mempengaruhinya berubah.
+    const shopKey = `${s.coins}|${s.counts.guppy},${s.counts.tetra},${s.counts.angel}|${s.foodLevel},${s.engineLevel},${s.laserLevel}`;
+    if (shopKey === this.lastShopKey) return;
+    this.lastShopKey = shopKey;
+    for (const kind of Object.keys(FISH_KINDS) as FishKindId[]) {
+      const entry = this.fishBtns.get(kind);
+      if (!entry) continue;
+      const cost = fishCost(kind, s.counts[kind]);
+      entry.cost.textContent = `${cost} coin`;
+      entry.owned.textContent = s.counts[kind] > 0 ? `×${s.counts[kind]}` : "";
+      entry.btn.disabled = s.coins < cost;
+    }
+
+    const levelOf = (id: UpgradeDef["id"]) =>
+      id === "food" ? s.foodLevel : id === "engine" ? s.engineLevel : s.laserLevel;
+    for (const def of UPGRADES) {
+      const entry = this.upgradeBtns.get(def.id);
+      if (!entry) continue;
+      const level = levelOf(def.id);
+      const cost = upgradeCost(def.id, level);
+      if (cost === null) {
+        entry.cost.textContent = "MAX";
+        entry.btn.disabled = true;
+        entry.btn.classList.add("maxed");
+      } else {
+        entry.cost.textContent = `${cost} coin — Lv${level} → ${level + 1}`;
+        entry.btn.disabled = s.coins < cost;
+        entry.btn.classList.remove("maxed");
+      }
+      entry.desc.textContent = level === 0 && def.id === "laser" ? def.describe(0) : def.describe(level);
+    }
+  }
+}
