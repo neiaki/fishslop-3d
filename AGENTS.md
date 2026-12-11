@@ -1,4 +1,4 @@
-# AGENTS.md — fish-slop-muse-ember1.1
+# AGENTS.md — fishslop-muse-ember1.1
 
 Game web 3D **fishslop**: Insaniquarium-style fish feeding game, tapi pemain
 mengendalikan submarine kecil dari sudut pandang third-person (di belakang
@@ -8,7 +8,7 @@ untuk memberi makan.
 Folder ini juga **arena benchmark**: prompt permainan yang sama
 (`prompt-3d-blender-harder.md`) dijalankan model bahasa apa pun, lalu
 hasilnya dinilai dengan rubrik di `BENCHMARK.md`. Nama folder memakai nama
-model yang menjalankannya (mis. `fish-slop-muse-ember1.1`).
+model yang menjalankannya (mis. `fishslop-muse-ember1.1`).
 
 ## Aturan wajib
 

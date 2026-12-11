@@ -1,4 +1,4 @@
-# BENCHMARK.md — fish-slop-muse-ember1.1
+# BENCHMARK.md — fishslop-muse-ember1.1
 
 Arena benchmark: prompt yang sama (`prompt-3d-blender-harder.md`) dijalankan
 model bahasa apa pun, hasilnya dibuat jadi game 3D web, lalu **diaudit

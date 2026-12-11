@@ -1,4 +1,4 @@
-# fishslop (folder: fish-slop-muse-ember1.1)
+# fishslop (folder: fishslop-muse-ember1.1)
 
 Game web **3D** ala Insaniquarium, tapi kamu mengendalikan **submarine
 third-person** di dalam tangki dan menjatuhkan makanan dari perut sub —
