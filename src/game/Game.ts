@@ -5,7 +5,7 @@ import { Fish, type FishContext } from "./Fish";
 import { Hud, type HudState } from "./Hud";
 import { Input } from "./Input";
 import { Predator } from "./Predator";
-import { Pets } from "./Pets";
+import { Pets, type PetContext } from "./Pets";
 import {
   FISH_STRIDE,
   FOOD_STRIDE,
@@ -84,6 +84,8 @@ export class Game {
   private fish: Fish[] = [];
   private pets = new Pets();
   private wadsworthOwned = false;
+  /** Konteks pet dipakai ulang tiap step (diisi ulang predatorPos saja). */
+  private petCtx!: PetContext;
 
   // State progres
   private coins = STARTER_COINS;
@@ -243,6 +245,9 @@ export class Game {
         }
       },
       onLevelUp: (f) => {
+        // L2/L3 terjadi pada gigitan yang sama dengan transisi tahap di onGrow
+        // (sudah diumumkan di sana) — jangan tabrakan dua banner satu momen.
+        if (f.level < 4) return;
         this.audio.grow();
         this.effects.burst(f.position, 0xfbbf24, 16, 2.4, 0.6, 0.15);
         if (f.level >= 5) this.audio.levelUp();
@@ -255,6 +260,18 @@ export class Game {
         );
       },
       onCoin: (pos, value) => this.effects.spawnCoin(pos, this.frenzyT > 0 ? value * 2 : value),
+    };
+
+    this.petCtx = {
+      coins: this.effects.coinItems,
+      subPos: this.sub.position,
+      predatorPos: null,
+      onCollectCoin: (value, pos) => this.collectCoin(value, pos),
+      onZap: () => {
+        this.audio.hit();
+        this.effects.burst(this.predator.position, 0x67e8f9, 8, 2.4, 0.35, 0.14);
+        if (this.predator.damage(1)) this.killPredator();
+      },
     };
 
     this.buildEgg();
@@ -578,7 +595,11 @@ export class Game {
       this.frenzyT = Math.max(0, this.frenzyT - step);
       if (this.frenzyT <= 0) {
         // Banner berakhir hanya bila memang tidak langsung berantai menyala lagi.
-        if (this.frenzyHeat < 1) this.hud.showBanner("Frenzy berakhir", "", false, 1800, 1);
+        if (this.frenzyHeat < 1) {
+          this.audio.growJuvenile();
+          this.effects.burst(this.sub.position, 0xa5f3fc, 8, 1.6, 0.4, 0.12);
+          this.hud.showBanner("Frenzy berakhir", "", false, 1800, 1);
+        }
       } else {
         this.frenzyFxT -= step;
         if (this.frenzyFxT <= 0) {
@@ -587,6 +608,7 @@ export class Game {
         }
       }
     } else if (this.frenzyHeat >= 1) {
+      this.hud.removeQueuedBanner("Frenzy berakhir");
       this.frenzyT = 8;
       this.frenzyHeat = 0.35;
       this.frenzyFxT = 0.4;
@@ -630,20 +652,11 @@ export class Game {
     this.updatePredator(step, attract);
 
     // --- Efek (pellet, coin, laser, partikel) ---
-    this.pets.update(step, this.time, {
-      coins: this.effects.coinItems,
-      subPos: this.sub.position,
-      predatorPos:
-        this.predator.active && (this.predator.state === "hunt" || this.predator.state === "enter")
-          ? this.predator.position
-          : null,
-      onCollectCoin: (value, pos) => this.collectCoin(value, pos),
-      onZap: () => {
-        this.audio.hit();
-        this.effects.burst(this.predator.position, 0x67e8f9, 8, 2.4, 0.35, 0.14);
-        if (this.predator.damage(1)) this.killPredator();
-      },
-    });
+    this.petCtx.predatorPos =
+      this.predator.active && (this.predator.state === "hunt" || this.predator.state === "enter")
+        ? this.predator.position
+        : null;
+    this.pets.update(step, this.time, this.petCtx);
     this.effects.update(step, this.time, this.sub.position, this.onCoinCollected, this.reducedMotion);
 
     // --- Egg ---
@@ -775,7 +788,12 @@ export class Game {
         if (intensity > 0.25) this.audio.growl(intensity);
       }
       const distToSub = this.predator.position.distanceTo(this.sub.position);
-      if (distToSub < 13) this.audio.heartbeat(1 - distToSub / 13);
+      if (
+        distToSub < 13 &&
+        (this.predator.state === "hunt" || this.predator.state === "enter")
+      ) {
+        this.audio.heartbeat(1 - distToSub / 13);
+      }
 
       // Cek tangkapan: mulut predator menyentuh ikan.
       if (nearest && (this.predator.state === "hunt" || this.predator.state === "enter")) {
@@ -832,17 +850,17 @@ export class Game {
     this.effects.burst(this.predator.position, 0x67e8f9, 24, 4, 0.7, 0.16);
     this.audio.explosion();
     this.shake = Math.max(this.shake, 0.3);
-    this.hud.showBanner("Predator musnah!", `Coin bounty ${bounty} berhamburan`, false, 3000, 2);
-    if (!this.wadsworthOwned) {
+    const firstKill = !this.wadsworthOwned;
+    this.hud.showBanner(
+      "Predator musnah!",
+      firstKill ? `Coin bounty ${bounty} • Wadsworth bergabung!` : `Coin bounty ${bounty} berhamburan`,
+      false,
+      3000,
+      2,
+    );
+    if (firstKill) {
       this.wadsworthOwned = true;
       this.pets.setWadsworthVisible(true);
-      this.hud.showBanner(
-        "Wadsworth bergabung!",
-        "Kuda laut petir ini menyambar predator otomatis",
-        false,
-        3400,
-        2,
-      );
       this.markSave();
       this.refreshHud();
     }

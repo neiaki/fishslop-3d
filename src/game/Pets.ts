@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { TANK, clampToTank, haloSprite, type CoinItem } from "./types";
 
+/** Konteks per step untuk Pets.update (diekspor karena Game mengetik field petCtx dengannya). */
 export interface PetContext {
   coins: readonly CoinItem[];
   subPos: THREE.Vector3;
@@ -26,7 +27,6 @@ export class Pets {
 
   private wad = new THREE.Group();
   private wadFin!: THREE.Mesh;
-  private wadHalo!: THREE.Sprite;
   private wadOn = false;
   private zapCd = 0;
   private zapT = 0;
@@ -74,19 +74,19 @@ export class Pets {
     const body = new THREE.Mesh(bodyGeo, bodyMat);
     body.scale.set(0.85, 0.75, 1);
     body.position.y = 0.26;
-    body.castShadow = true;
+    body.castShadow = false;
     this.snail.add(body);
 
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), bodyMat);
     head.position.set(0, 0.42, 0.52);
-    head.castShadow = true;
+    head.castShadow = false;
     this.snail.add(head);
 
     // Cangkang + spiral di kedua sisi.
     const shell = new THREE.Mesh(new THREE.SphereGeometry(0.52, 20, 14), shellMat);
     shell.scale.set(1, 1, 0.72);
     shell.position.set(0, 0.72, -0.18);
-    shell.castShadow = true;
+    shell.castShadow = false;
     this.snail.add(shell);
     for (const side of [-1, 1]) {
       const spiral = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.09, 8, 24), spiralMat);
@@ -161,7 +161,6 @@ export class Pets {
       pos.z += Math.cos(this.snailYaw) * speed * dt;
     }
 
-    pos.y = 0.05;
     pos.x = THREE.MathUtils.clamp(pos.x, -(TANK.halfX - 1.5), TANK.halfX - 1.5);
     pos.z = THREE.MathUtils.clamp(pos.z, -(TANK.halfZ - 1.5), TANK.halfZ - 1.5);
     this.snail.rotation.y = this.snailYaw;
@@ -169,6 +168,7 @@ export class Pets {
     this.snailAntennaL.rotation.x = wiggle;
     this.snailAntennaR.rotation.x = -wiggle;
     clampToTank(pos, 0.5);
+    pos.y = 0.05; // setelah clamp: clampToTank menaikkan y ke margin 0.5, siput harus menempel pasir
   }
 
   // ------------------------------------------------------------- Wadsworth
@@ -193,7 +193,7 @@ export class Pets {
 
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 0.55, 6, 14), bodyMat);
     torso.scale.set(0.8, 1.15, 0.95);
-    torso.castShadow = true;
+    torso.castShadow = false;
     this.wad.add(torso);
 
     const belly = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 10), bellyMat);
@@ -203,7 +203,7 @@ export class Pets {
 
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 16, 12), bodyMat);
     head.position.set(0, 0.72, 0.16);
-    head.castShadow = true;
+    head.castShadow = false;
     this.wad.add(head);
 
     const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.42, 10), bodyMat);
@@ -235,8 +235,8 @@ export class Pets {
     tail.rotation.set(0.4, 0, Math.PI * 0.85);
     this.wad.add(tail);
 
-    this.wadHalo = haloSprite(0x2dd4bf, 1.5, 0.35);
-    this.wad.add(this.wadHalo);
+    const wadHalo = haloSprite(0x2dd4bf, 1.5, 0.35);
+    this.wad.add(wadHalo);
 
     this.wad.position.set(0, 10, 0);
     this.wad.scale.setScalar(0.8);

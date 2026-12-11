@@ -117,7 +117,7 @@ export class Hud {
       </div>
       <div class="egg-dir" id="eggDir" aria-hidden="true"><span id="eggArrow">&#8593;</span> EGG</div>
       <aside class="shop" id="shop" aria-label="Shop">
-        <h2>Shop · tombol 1–6</h2>
+        <h2>Shop · tombol 1–7</h2>
         <div id="shopFish"></div>
         <div id="shopUpgrades"></div>
         <div id="shopPet"></div>
@@ -293,6 +293,11 @@ export class Hud {
       }
       this.bannerQueue.splice(worst, 1);
     }
+  }
+
+  /** Buang item antrean dengan teks utama persis ini (mis. banner berakhir yang tak lagi relevan). */
+  removeQueuedBanner(main: string): void {
+    this.bannerQueue = this.bannerQueue.filter((b) => b.main !== main);
   }
 
   private displayBanner(item: BannerItem): void {

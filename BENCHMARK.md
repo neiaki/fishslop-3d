@@ -162,7 +162,7 @@ Bukti visual laser/egg close-up masih menunggu playtest pemilik.
 - `bun test` — 44 pass, 0 fail (7 file: ekonomi, ikan, save, pool, WASM, predator, polish)
 - `cargo test` — 8 pass, 0 fail (inti Rust native: flee, seek, mengalah ke bayi, wander, dinding, antisipasi dinding, arrival, dodge)
 - `bunx tsc --noEmit` — bersih, exit 0
-- `bun run build` — hijau; JS 637.424 B (gzip 166,73 kB), CSS 11.169 B, HTML 4.474 B,
+- `bun run build` — hijau; JS 637.675 B (gzip 166,85 kB), CSS 11.169 B, HTML 4.474 B,
   WASM 23.057 B di `dist/wasm/` (peringatan chunk >500 kB adalah ukuran Three.js)
 - Browser headless — 0 console error; jalur Rust aktif (ikan berkumpul ke
   pellet, coin guppy dewasa terpotong magnet, predator spawn & terpantau)

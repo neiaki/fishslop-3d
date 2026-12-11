@@ -34,7 +34,7 @@ interface WasmExports {
  * BERSAMAAN dengan fishslop_core_version() di Rust — versi yang tidak cocok
  * membuat loader menolak artefak dan Game memakai jalur TS.
  */
-export const CORE_VERSION = 1;
+const CORE_VERSION = 1;
 export const RUST_MAX_FISH = MAX_FISH_COUNT;
 export const RUST_MAX_FOOD = MAX_FOOD_COUNT;
 export const FISH_STRIDE = 11;

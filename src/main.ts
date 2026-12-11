@@ -21,7 +21,8 @@ const SHOP_NAMES: Record<(typeof SHOP_ORDER)[number], string> = {
 };
 const shopOrderEl = document.getElementById("shopOrderText");
 if (shopOrderEl) {
-  shopOrderEl.textContent = SHOP_ORDER.map((a, i) => `${i + 1} ${SHOP_NAMES[a]}`).join(" · ");
+  shopOrderEl.textContent =
+    SHOP_ORDER.map((a, i) => `${i + 1} ${SHOP_NAMES[a]}`).join(" · ") + " · 7 Wadsworth";
 }
 
 function showOverlay(resumeText: boolean): void {

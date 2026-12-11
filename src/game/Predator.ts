@@ -41,6 +41,8 @@ export class Predator {
   private portalMode: "enter" | "exit" = "enter";
   private portalT = 0;
   private shrinkT = 0;
+  /** Skala saat masuk leave — shrink portal keluar relatif dari nilai ini (tangkap-dini tak melompat). */
+  private leaveStartScale = 1.25;
 
   readonly velocity = new THREE.Vector3();
   private dirVec = new THREE.Vector3(-1, 0, 0);
@@ -321,6 +323,7 @@ export class Predator {
       this.state = "leave";
       this.stateT = 0;
       this.snapT = 0.6;
+      this.leaveStartScale = this.group.scale.x;
       // Portal keluar dibuka di dekat permukaan di atas posisi kini.
       this.portalPos.set(
         THREE.MathUtils.clamp(this.group.position.x, -(TANK.halfX - 4), TANK.halfX - 4),
@@ -418,7 +421,7 @@ export class Predator {
         const distToPortal = desired.length();
         if (distToPortal < 1.4) {
           this.shrinkT += dt;
-          this.group.scale.setScalar(1.25 * Math.max(0.02, 1 - this.shrinkT / 0.45));
+          this.group.scale.setScalar(this.leaveStartScale * Math.max(0.02, 1 - this.shrinkT / 0.45));
           desired.set(0, 0, 0);
           if (this.shrinkT >= 0.45) {
             this.deactivate();
@@ -439,12 +442,6 @@ export class Predator {
         if (this.stateT > 1.6 || pos.y < 1) this.deactivate();
         return;
       }
-    }
-
-    // Scale-in dari portal selama fase awal kemunculan (enter & awal hunt).
-    if (this.state === "enter" || this.state === "hunt") {
-      const grow = Math.min(1, this.stateT / 0.9);
-      this.group.scale.setScalar(1.25 * Math.max(0.05, grow * (2 - grow)));
     }
 
     // Scale-in dari portal selama fase awal kemunculan (enter & awal hunt).

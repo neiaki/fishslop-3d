@@ -58,7 +58,7 @@ export class World {
     sun.shadow.camera.near = 0.1;
     sun.shadow.bias = -0.0006;
     scene.add(sun);
-    // Target di pusat tangki: frustum menutupi proyeksi penuh tangki 48x30x19
+    // Target di pusat tangki: frustum menutupi proyeksi penuh tangki 60x36x22
     // (vertikal asimetris -30..+34 dari pusat cahaya, tanpa kliping sudut).
     sun.target.position.set(0, TANK.height / 2, 0);
     scene.add(sun.target);
@@ -546,7 +546,7 @@ export class World {
       const ray = new THREE.Mesh(rayGeo, mat);
       ray.position.set(-(TANK.halfX - 8) + i * ((TANK.halfX - 8) / 2) + rand() * 3, TANK.height / 2, (rand() - 0.5) * 12);
       ray.rotation.z = 0.3;
-      ray.rotation.y = (i / 5) * Math.PI + rand() * 0.6;
+      ray.rotation.y = 0.35; // semua bidang paralel: tidak ada perpotongan antar-bidang (artefak lensa)
       ray.renderOrder = 3;
       scene.add(ray);
     }
