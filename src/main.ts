@@ -62,6 +62,11 @@ game.onLockChange = (locked) => {
 // overlay dengan teks retry — jangan biarkan pemain menatap layar beku.
 game.onLockFailed = () => {
   if (!game.started || game.isCoarsePointer) return;
+  if (game.lockFallbackActive) {
+    // Lock dua kali ditolak (mis. webview editor): bermain tanpa lock via drag mouse.
+    hideOverlay();
+    return;
+  }
   showOverlay(true);
   playBtn.textContent = "Klik lagi untuk bermain";
 };

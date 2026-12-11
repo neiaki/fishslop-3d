@@ -67,9 +67,10 @@ describe("parseSaveData", () => {
     expect(p!.eggReady).toBe(true);
   });
 
-  test("wadsworth hanya true bila boolean true tersimpan", () => {
+  test("wadsworth selalu dimiliki (bawaan permanen, migrasi save lama)", () => {
     expect(parseSaveData(base({ wadsworth: true }))!.wadsworth).toBe(true);
-    expect(parseSaveData(base({ wadsworth: "true" }))!.wadsworth).toBe(false);
-    expect(parseSaveData(base({}))!.wadsworth).toBe(false);
+    expect(parseSaveData(base({ wadsworth: false }))!.wadsworth).toBe(true);
+    expect(parseSaveData(base({ wadsworth: "true" }))!.wadsworth).toBe(true);
+    expect(parseSaveData(base({}))!.wadsworth).toBe(true);
   });
 });

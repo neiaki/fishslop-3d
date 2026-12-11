@@ -33,24 +33,31 @@ naik/turun, drop, dan laser.
 ### Loop permainan
 
 1. Drop pellet → ikan mengejar dan makan → tumbuh 3 tahap (kecil → remaja → dewasa).
-2. Ikan dewasa menjatuhkan coin berkala. Sentuh coin dengan sub untuk memungutnya
-   (ada efek magnet lemah saat sub dekat).
+   Ikan bayi selalu didahulukan pellet-nya; ikan dewasa mengalah.
+2. Ikan dewasa beranak seperti Insaniquarium: guppy dewasa melahirkan bayi
+   guppy kira-kira tiap 15 detik, tetra ~35 detik, angel ~70 detik (acak
+   ±30%). Bayi muncul di badan induknya, ikut tersimpan, dan harus makan
+   untuk tumbuh; tangki maksimal 42 ikan, jadi kelahiran berhenti sendiri
+   saat tangki penuh.
+3. Ikan dewasa menjatuhkan coin berkala. Sentuh coin dengan sub untuk memungutnya
+   (ada efek magnet lemah saat sub dekat). Sub dan ikan menabrak batu,
+   karang, dan dekorasi besar — tidak menembusnya.
 3. Coin untuk beli ikan & upgrade:
 
    | Item | Harga awal | Efek |
    |---|---|---|
-   | Guppy | 80 | Murah, coin 5 |
-   | Neon Tetra | 250 | Gesit, coin 12 |
-   | Angelfish | 600 | Besar, coin 30 |
+   | Guppy | 80 | Murah, coin 5, cepat beranak |
+   | Neon Tetra | 250 | Gesit, coin 13 |
+   | Angelfish | 600 | Besar, coin 32, lambat beranak |
    | Food Dropper Lv2/Lv3 | 150 / 400 | Drop 2–3 pellet; Lv3 pellet lebih besar (tumbuh lebih cepat) |
    | Engine Lv2/Lv3 | 200 / 450 | Sub lebih cepat & responsif |
    | Laser Lv1/Lv2 | 500 / 900 | Tembak predator (klik kanan / `G`) |
-   | Wadsworth (pet) | 400 | Kuda laut petir: menyambar predator otomatis (tombol `7`). Juga bergabung gratis setelah predator pertama yang kamu kalahkan. Pet lain: Stinky (siput) selalu menemanimu mengumpulkan coin |
+   | Wadsworth (pet) | bawaan | Kuda laut petir: menyambar predator otomatis. Selalu bersamamu sejak game baru (tombol `7` di shop hanya menyatakan ia sudah bergabung). Pet lain: Stinky (siput) selalu menemanimu mengumpulkan coin |
 
    Harga ikan naik 30% per ekor sejenis. Maksimal 42 ikan di tangki.
-4. Predator Gloop muncul berkala dari permukaan dan memburu ikan terdekat.
-   Ia makan 1 ikan lalu pergi. Laser melukai predator; predator mati
-   menjatuhkan coin bounty.
+4. Predator Gloop muncul berkala **lewat portal** horizontal di dalam tangki
+   dan memburu ikan terdekat. Ia makan 1 ikan lalu pergi lewat portal keluar.
+   Laser melukai predator; predator mati menjatuhkan coin bounty.
 5. Kumpulkan coin sampai kuota level terpenuhi → golden egg muncul →
    sentuh egg = naik level (bonus coin + 1 Guppy gratis, kuota & frekuensi
    predator naik).
@@ -102,7 +109,9 @@ docs/                screenshot bukti benchmark (menu & gameplay)
 Detail aturan pengembangannya ada di [`AGENTS.md`](AGENTS.md). Folder ini
 adalah arena benchmark model — pola Theo + loop engineering (7 grader awal, panel final 12 auditor) ada di
 [`BENCHMARK.md`](BENCHMARK.md), prompt aslinya di
-[`prompt-3d-blender-harder.md`](prompt-3d-blender-harder.md).
+[`prompt-3d-blender-harder.md`](prompt-3d-blender-harder.md). Peta jalan
+fitur berikutnya (ide-ide gila ala Insaniquarium Deluxe) ada di
+[`IDEAS.md`](IDEAS.md).
 
 ## Inti Rust/WASM (hybrid)
 
@@ -130,7 +139,10 @@ tetap sukses tanpa cargo. Rebuild paksa butuh rustup target
 - **Mouse tidak terkunci / kamera tidak bergerak:** klik tombol bermain dulu
   (browser hanya mengizinkan pointer lock dari klik). Kalau kamu baru saja
   menekan `Esc`, tunggu ~1 detik sebelum klik "Lanjutkan bermain" lagi —
-  browser membatasi request pointer lock yang terlalu rapat.
+  browser membatasi request pointer lock yang terlalu rapat. Bila browser /
+  webview editor menolak pointer lock dua kali, game otomatis lanjut
+  bermain tanpa lock: seret mouse untuk melihat sekeliling, dan shortcut
+  shop `1`–`7` tetap berfungsi.
 - **Tidak ada suara:** klik bermain dulu (browser memblokir audio sebelum
   interaksi). Cek tombol `Suara: ON/OFF` di kanan atas.
 - **Save rusak / mau bersih:** tekan "Hapus save & mulai ulang" di layar awal.

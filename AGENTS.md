@@ -112,10 +112,14 @@ semua pool efek reuse objek. Game harus tetap stabil pada tangki penuh
 6. Bila semua ikan habis dan coin < harga Guppy, beri 1 Guppy gratis
    (rescue) supaya pemain tidak soft-lock.
 7. Pet: Stinky (siput bawaan) mengumpulkan coin di lantai; Wadsworth
-   (kuda laut petir, beli 400 coin tombol `7` atau gratis setelah predator
-   pertama dikalahkan) menyambar predator otomatis. Predator masuk/keluar
-   lewat portal horizontal di dekat permukaan tangki. Ikan naik level 1–5
+   (kuda laut petir penyerang, kini bawaan permanen termasuk save lama)
+   menyambar predator otomatis. Predator masuk/keluar lewat portal
+   horizontal di dekat permukaan tangki. Ikan naik level 1–5
    (`fishLevel`) yang memperbesar skala dan melipatgandakan coin.
+8. Ikan dewasa beranak (`Fish.onBreed` → `Game.processBirths`): guppy
+   ~15 dtk, tetra ~35 dtk, angel ~70 dtk (acak ±30%, hanya tahap dewasa,
+   berhenti saat tangki penuh 42 ikan). Bayi sejenis induknya, tersimpan,
+   dan harus makan untuk tumbuh. Ide lanjutan ada di `IDEAS.md`.
 
 ## Kontrol
 

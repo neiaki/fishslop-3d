@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Input } from "./Input";
-import { TANK, haloSprite, subSpeed } from "./types";
+import { TANK, haloSprite, subSpeed, type SphereCollider } from "./types";
 
 const ZERO = new THREE.Vector3(0, 0, 0);
 
@@ -343,6 +343,7 @@ export class Submarine {
     camForward: THREE.Vector3,
     camRight: THREE.Vector3,
     engineLevel: number,
+    colliders: readonly SphereCollider[] = [],
     reducedMotion = false,
   ): void {
     const fwdIn =
@@ -383,6 +384,19 @@ export class Submarine {
     else if (p.z > mz) { p.z = mz; if (this.velocity.z > 0) this.velocity.z = 0; }
     if (p.y < 1.3) { p.y = 1.3; if (this.velocity.y < 0) this.velocity.y = 0; }
     else if (p.y > TANK.height - 1.6) { p.y = TANK.height - 1.6; if (this.velocity.y > 0) this.velocity.y = 0; }
+
+    // Tabrakan dekorasi: dorong sub keluar bola collider & nolkan kecepatan ke dalamnya.
+    for (const col of colliders) {
+      const minD = col.radius + 0.9;
+      const dSq = p.distanceToSquared(col.center);
+      if (dSq < minD * minD && dSq > 1e-6) {
+        const d = Math.sqrt(dSq);
+        this.tmpV.copy(p).sub(col.center).multiplyScalar(1 / d);
+        p.copy(col.center).addScaledVector(this.tmpV, minD);
+        const vn = this.velocity.dot(this.tmpV);
+        if (vn < 0) this.velocity.addScaledVector(this.tmpV, -vn);
+      }
+    }
     this.speedMag = this.velocity.length();
 
     // Orientasi mengikuti arah kecepatan (haluan +Z diarahkan ke vel) dengan

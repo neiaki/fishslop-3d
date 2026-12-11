@@ -7,9 +7,11 @@ import {
   LEVEL_SCALE_MULT,
   STAGE_SCALE,
   TANK,
+  canBreed,
   clampToTank,
   fishLevel,
   growthStage,
+  nextBreedDelay,
   type FishKindDef,
   type FishKindId,
   type FoodItem,
@@ -29,6 +31,12 @@ export interface FishContext {
   /** Dipanggil saat level ikan naik (1-5) karena gigitan menembus ambang berikutnya. */
   onLevelUp?: (fish: Fish) => void;
   onCoin: (pos: THREE.Vector3, value: number) => void;
+  /**
+   * Dipanggil saat ikan dewasa siap melahirkan. Game mengantrekan kelahiran
+   * dan men-spawn bayi SETELAH loop update ikan selesai (bukan di tengah
+   * iterasi) — callback ini tidak boleh memodifikasi daftar ikan.
+   */
+  onBreed?: (mother: Fish) => void;
 }
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -173,6 +181,8 @@ export class Fish {
   /** Level ikan 1-5 dari total gigitan (fishLevel di types.ts). */
   level = 1;
   private coinCd: number;
+  /** Sisa detik sampai kelahiran berikutnya (hanya berjalan saat dewasa). */
+  private breedCd: number;
   private wanderTarget = new THREE.Vector3();
   private wanderT = 0;
   private phase = Math.random() * Math.PI * 2;
@@ -361,6 +371,9 @@ export class Fish {
     this.group.position.copy(pos);
     this.group.scale.setScalar(this.def.size * STAGE_SCALE[0]);
     this.coinCd = 3 + Math.random() * 4;
+    // Jeda kelahiran pertama penuh sejak lahir; hanya berjalan saat dewasa,
+    // jadi bayi hasil breeding tidak bisa langsung beranak begitu tumbuh.
+    this.breedCd = nextBreedDelay(kindId, Math.random());
     this.pickWanderTarget();
   }
 
@@ -545,6 +558,18 @@ export class Fish {
       }
     }
 
+    // Beranak (ala Insaniquarium): ikan dewasa melahirkan bayi sejenis secara
+    // berkala. Cooldown di-reset walau Game menolak spawn (tangki penuh /
+    // mode attract) supaya tidak menembak callback tiap frame.
+    if (canBreed(this.stage) && ctx.onBreed) {
+      this.breedCd -= dt;
+      if (this.breedCd <= 0) {
+        this.breedCd = nextBreedDelay(this.kindId, Math.random());
+        this.scalePulse = 1; // "pop" kecil pada induk sebagai penanda visual
+        ctx.onBreed(this);
+      }
+    }
+
     // Mulut meluruh kembali ke skala dasar setelah membuka saat makan.
     this.mouthPulse *= Math.exp(-6 * dt);
     if (this.mouth) {
@@ -595,6 +620,9 @@ export class Fish {
     this.bodyMat.emissiveIntensity = this.level >= 5 ? 0.35 : this.level >= 4 ? 0.22 : 0.12;
     this.group.scale.setScalar(this.def.size * STAGE_SCALE[this.stage]);
     this.coinCd = 3 + Math.random() * 4;
+    // Acak ulang jeda lahir agar ikan hasil save tidak beranak serentak
+    // tepat setelah reload.
+    this.breedCd = nextBreedDelay(this.kindId, Math.random());
   }
 
   dispose(scene: THREE.Scene): void {

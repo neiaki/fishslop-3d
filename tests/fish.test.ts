@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as THREE from "three";
 import { Fish, type FishContext } from "../src/game/Fish";
-import type { FoodItem } from "../src/game/types";
+import { canBreed, nextBreedDelay, type FoodItem } from "../src/game/types";
 
 // Test ini memastikan ikan benar-benar makan & tumbuh lewat update()
 // aslinya, dan restoreEaten() memulihkan ikan dewasa dari save — akar bug
@@ -73,5 +73,43 @@ describe("Fish makan & tumbuh", () => {
     };
     for (let i = 0; i < 20; i++) fish.update(0.05, i * 0.05, cctx);
     expect(fish.position.x).toBeGreaterThan(0.5);
+  });
+});
+
+describe("Fish beranak (breeding)", () => {
+  test("guppy dewasa melahirkan dalam 30 detik sim, tapi cooldown mencegah spam tiap frame", () => {
+    const fish = new Fish("guppy", new THREE.Vector3(0, 8, 0), 0xff8c42);
+    fish.restoreEaten(9); // dewasa; jeda lahir pertama guppy 10,5-19,5 detik
+    let births = 0;
+    const bctx: FishContext = {
+      ...ctx([]),
+      onBreed: (mother) => {
+        births++;
+        expect(mother).toBe(fish);
+      },
+    };
+    for (let i = 0; i < 600; i++) fish.update(0.05, i * 0.05, bctx); // 30 detik sim
+    expect(births).toBeGreaterThanOrEqual(1);
+    expect(births).toBeLessThan(10); // bukan callback per frame
+  });
+
+  test("bayi tidak melahirkan", () => {
+    const fish = new Fish("guppy", new THREE.Vector3(0, 8, 0), 0xff8c42);
+    expect(fish.stage).toBe(0);
+    let births = 0;
+    const bctx: FishContext = { ...ctx([]), onBreed: () => births++ };
+    for (let i = 0; i < 600; i++) fish.update(0.05, i * 0.05, bctx);
+    expect(births).toBe(0);
+  });
+
+  test("jeda lahir per jenis terikat rentang breedInterval dan rand ter-clamp", () => {
+    expect(canBreed(0)).toBe(false);
+    expect(canBreed(1)).toBe(false);
+    expect(canBreed(2)).toBe(true);
+    expect(nextBreedDelay("guppy", 0)).toBeCloseTo(10.5);
+    expect(nextBreedDelay("guppy", 1)).toBeCloseTo(19.5);
+    expect(nextBreedDelay("angel", 0)).toBeCloseTo(49);
+    expect(nextBreedDelay("guppy", -5)).toBeCloseTo(10.5);
+    expect(nextBreedDelay("guppy", 99)).toBeCloseTo(19.5);
   });
 });

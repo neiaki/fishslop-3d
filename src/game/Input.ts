@@ -60,6 +60,7 @@ export class Input {
   };
 
   private dragId: number | null = null;
+  private dragSensitivity = 2.2;
   private lastDragX = 0;
   private lastDragY = 0;
 
@@ -114,19 +115,21 @@ export class Input {
       { passive: false },
     );
 
-    // Drag untuk sentuh (HP tidak punya pointer lock): seret = lihat sekeliling.
+    // Drag untuk sentuh DAN fallback mouse tanpa pointer lock (mis. webview
+    // editor yang menolak pointer lock): seret = lihat sekeliling.
     canvas.addEventListener("pointerdown", (e) => {
-      if (this.lockedState || e.pointerType === "mouse") return;
+      if (this.lockedState) return;
       // Jari kedua tidak boleh membajak drag jari pertama.
       if (this.dragId !== null) return;
       this.dragId = e.pointerId;
+      this.dragSensitivity = e.pointerType === "mouse" ? 1.4 : 2.2;
       this.lastDragX = e.clientX;
       this.lastDragY = e.clientY;
     });
     canvas.addEventListener("pointermove", (e) => {
       if (this.dragId !== e.pointerId) return;
-      this.lookDX += (e.clientX - this.lastDragX) * 2.2;
-      this.lookDY += (e.clientY - this.lastDragY) * 2.2;
+      this.lookDX += (e.clientX - this.lastDragX) * this.dragSensitivity;
+      this.lookDY += (e.clientY - this.lastDragY) * this.dragSensitivity;
       this.lastDragX = e.clientX;
       this.lastDragY = e.clientY;
     });

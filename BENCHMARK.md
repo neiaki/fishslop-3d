@@ -106,8 +106,10 @@ bukti yang dinyatakan jujur di bawah.
 - **Snapshot git:** tag berjenjang `v1-muse-ember-1.1` (panel awal),
   `v2-swarm-muse-ember` (swarm improvement), `v3-final-muse-ember`
   (tangki/portal/pet/level), `v4-final-muse-ember` (batch penutup panel R6),
-  dan `v5-docs-muse-ember` (higiene dokumen final); teks skor akhir di file
-  ini diperbarui setelah tag-tag tersebut
+  `v5-docs-muse-ember` (higiene dokumen final), `v6-final-muse-ember`
+  (tabel skor akhir), dan `v7-breeding-muse-ember` (shortcut fallback,
+  tabrakan dekorasi, Wadsworth bawaan, ikan beranak — pasca-panel);
+  teks skor akhir di file ini diperbarui setelah tag-tag tersebut
 
 ### Skor putaran 1 → 2 (7 grader awal)
 

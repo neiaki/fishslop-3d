@@ -134,6 +134,10 @@ export class Game {
   private tutShopShown = false;
   private adultGrowCount = 0;
   private lastAdultBannerAt = -10;
+  /** Antrean kelahiran step ini; diproses setelah loop update ikan (lihat FishContext.onBreed). */
+  private pendingBirths: Fish[] = [];
+  private birthCount = 0;
+  private lastBirthBannerAt = -10;
   private hudCounts: Record<FishKindId, number> = { guppy: 0, tetra: 0, angel: 0 };
   private hudState: HudState = {
     coins: 0, level: 1, quotaCur: 0, quotaNeed: quotaForLevel(1), fishCount: 0,
@@ -144,6 +148,9 @@ export class Game {
   private hasLockedOnce = false;
   /** Percobaan lock pertama yang gagal pun harus pause (overlay retry terlihat). */
   private lockAttempted = false;
+  private lockFailCount = 0;
+  /** Fallback tanpa pointer lock setelah 2x gagal (mis. webview editor): main tetap jalan via drag mouse. */
+  private lockFallback = false;
   private coarse = window.matchMedia("(pointer: coarse)").matches;
 
   private lastNow = performance.now();
@@ -260,6 +267,11 @@ export class Game {
         );
       },
       onCoin: (pos, value) => this.effects.spawnCoin(pos, this.frenzyT > 0 ? value * 2 : value),
+      onBreed: (mother) => {
+        // Hanya saat bermain sungguhan; di attract (menu) ikan tidak beranak
+        // supaya latar menu tidak mengubah populasi save diam-diam.
+        if (this.started) this.pendingBirths.push(mother);
+      },
     };
 
     this.petCtx = {
@@ -319,8 +331,7 @@ export class Game {
       this.reducedMotion = e.matches;
     });
     document.addEventListener("pointerlockerror", () => {
-      // Jangan sunyi: beri tahu main agar overlay retry ditampilkan.
-      this.onLockFailed?.();
+      this.handleLockFailure();
     });
 
     window.addEventListener("resize", () => {
@@ -334,6 +345,8 @@ export class Game {
     if (!this.loadSave()) {
       this.coins = STARTER_COINS;
       this.spawnStarterPack();
+      this.wadsworthOwned = true;
+      this.pets.setWadsworthVisible(true);
     }
 
     // Muat inti Rust/WASM di latar; sampai termuat (atau bila gagal) Fish
@@ -350,6 +363,10 @@ export class Game {
     return this.coarse;
   }
 
+  get lockFallbackActive(): boolean {
+    return this.lockFallback;
+  }
+
   get lockSupported(): boolean {
     return typeof this.renderer.domElement.requestPointerLock === "function";
   }
@@ -362,7 +379,7 @@ export class Game {
   get paused(): boolean {
     if (!this.started) return false;
     if (this.touchPaused) return true;
-    return (this.hasLockedOnce || this.lockAttempted) && !this.locked && !this.coarse;
+    return (this.hasLockedOnce || (this.lockAttempted && !this.lockFallback)) && !this.locked && !this.coarse;
   }
 
   start(): void {
@@ -374,9 +391,9 @@ export class Game {
       this.lockAttempted = true;
       try {
         const req = this.renderer.domElement.requestPointerLock() as unknown as Promise<void> | undefined;
-        req?.catch?.(() => this.onLockFailed?.());
+        req?.catch?.(() => this.handleLockFailure());
       } catch {
-        this.onLockFailed?.();
+        this.handleLockFailure();
       }
     }
     if (!wasStarted) {
@@ -460,6 +477,28 @@ export class Game {
     }
   }
 
+  /** Kegagalan lock: pertama tampilkan overlay retry; kedua kalinya beralih ke mode drag-mouse. */
+  private handleLockFailure(): void {
+    this.lockFailCount++;
+    if (this.lockFailCount >= 2) this.lockFallback = true;
+    this.onLockFailed?.();
+  }
+
+  /** Shortcut shop 1–7 diproses di luar gerbang pause agar tetap berfungsi walau lock belum aktif. */
+  private handleShopShortcuts(): void {
+    for (let i = 0; i < SHOP_DIGIT_KEYS.length; i++) {
+      const d = this.input.consumeJustPressed(SHOP_DIGIT_KEYS[i]);
+      const n = this.input.consumeJustPressed(SHOP_NUMPAD_KEYS[i]);
+      if (!d && !n) continue;
+      const action = SHOP_ORDER[i];
+      if (action === "guppy" || action === "tetra" || action === "angel") this.buyFish(action);
+      else this.buyUpgrade(action);
+    }
+    const d7 = this.input.consumeJustPressed("Digit7");
+    const n7 = this.input.consumeJustPressed("Numpad7");
+    if (d7 || n7) this.buyWadsworth();
+  }
+
   private toggleMute(): void {
     this.audio.setMuted(!this.audio.muted);
     this.refreshHud();
@@ -471,6 +510,8 @@ export class Game {
     requestAnimationFrame(this.loop);
     const rawDt = Math.min(0.1, (now - this.lastNow) / 1000);
     this.lastNow = now;
+
+    if (this.started) this.handleShopShortcuts();
 
     if (!this.paused) {
       this.accumulator += rawDt;
@@ -523,19 +564,7 @@ export class Game {
       if (enterPressed && this.eggReady && !(document.activeElement instanceof HTMLButtonElement)) {
         this.collectEgg();
       }
-      // Shortcut shop: 1-6 (mouse terkunci saat bermain, jadi tombol tidak bisa diklik).
-      // Kedua kode (Digit & Numpad) selalu di-consume agar tidak bocor ke step berikut.
-      for (let i = 0; i < SHOP_DIGIT_KEYS.length; i++) {
-        const d = this.input.consumeJustPressed(SHOP_DIGIT_KEYS[i]);
-        const n = this.input.consumeJustPressed(SHOP_NUMPAD_KEYS[i]);
-        if (!d && !n) continue;
-        const action = SHOP_ORDER[i];
-        if (action === "guppy" || action === "tetra" || action === "angel") this.buyFish(action);
-        else this.buyUpgrade(action);
-      }
-      const d7 = this.input.consumeJustPressed("Digit7");
-      const n7 = this.input.consumeJustPressed("Numpad7");
-      if (d7 || n7) this.buyWadsworth();
+      // Shortcut shop 1–7 ditangani handleShopShortcuts() di loop() (di luar gerbang pause).
     } else {
       this.input.consumeLook(this.lookTmp);
       this.input.consumeWheel();
@@ -548,7 +577,16 @@ export class Game {
     const camRight = this.tmpR.crossVectors(camForward, THREE.Object3D.DEFAULT_UP).normalize();
 
     // --- Submarine ---
-    this.sub.update(step, this.time, this.input, camForward, camRight, this.engineLevel, this.reducedMotion);
+    this.sub.update(
+      step,
+      this.time,
+      this.input,
+      camForward,
+      camRight,
+      this.engineLevel,
+      this.world.decorColliders,
+      this.reducedMotion,
+    );
     this.audio.setEngine(attract ? 0 : this.sub.speedMag / subSpeed(this.engineLevel));
     this.audio.setAmbience(attract ? 0.4 : 1);
 
@@ -648,6 +686,8 @@ export class Game {
     this.prepareRustStep();
     for (const f of this.fish) f.update(step, this.time, this.fishCtx);
     this.separateFish();
+    this.collideFishWithDecor();
+    this.processBirths();
 
     // --- Predator ---
     this.updatePredator(step, attract);
@@ -747,6 +787,61 @@ export class Game {
       this.rustDesired,
     );
     this.fishCtx.rustDesired = ok ? this.rustDesired : null;
+  }
+
+  /** Dorong ikan keluar dari bola tabrakan dekorasi (batu/karang/arch/peti). */
+  private collideFishWithDecor(): void {
+    for (const f of this.fish) {
+      for (const col of this.world.decorColliders) {
+        const minD = col.radius + f.def.size * 0.35;
+        const dSq = f.position.distanceToSquared(col.center);
+        if (dSq < minD * minD && dSq > 1e-6) {
+          const d = Math.sqrt(dSq);
+          f.position.sub(col.center).multiplyScalar(minD / d).add(col.center);
+        }
+      }
+    }
+  }
+
+  /**
+   * Lahirkan bayi dari antrean onBreed (dipanggil sesudah loop ikan selesai
+   * agar spawn tidak memutasi array yang sedang diiterasi). Bayi sejenis
+   * induknya, muncul tepat di badannya dengan dorongan keluar supaya tidak
+   * menumpuk pada induk; ia jadi ikan biasa (tersimpan, bisa dimakan
+   * predator, harus makan untuk tumbuh).
+   */
+  private processBirths(): void {
+    if (this.pendingBirths.length === 0) return;
+    for (const mother of this.pendingBirths) {
+      if (this.fish.length >= MAX_FISH) break; // tangki penuh: kelahiran ditolak diam-diam
+      if (!this.fish.includes(mother)) continue;
+      const pos = mother.position.clone();
+      pos.y -= 0.4;
+      pos.x = THREE.MathUtils.clamp(pos.x, -(TANK.halfX - 1), TANK.halfX - 1);
+      pos.y = THREE.MathUtils.clamp(pos.y, 1, TANK.height - 1);
+      pos.z = THREE.MathUtils.clamp(pos.z, -(TANK.halfZ - 1), TANK.halfZ - 1);
+      const baby = this.spawnFish(mother.kindId, pos);
+      if (!baby) continue;
+      baby.velocity.set(
+        (Math.random() - 0.5) * 2.4,
+        0.5 + Math.random() * 0.8,
+        (Math.random() - 0.5) * 2.4,
+      );
+      this.effects.burst(pos, 0xff9ecb, 10, 1.8, 0.5, 0.13);
+      this.audio.birth();
+      this.birthCount++;
+      if (this.time - this.lastBirthBannerAt > 6) {
+        this.lastBirthBannerAt = this.time;
+        const label =
+          this.birthCount > 1
+            ? `${this.birthCount} bayi lahir!`
+            : `Bayi ${FISH_KINDS[mother.kindId].name} lahir!`;
+        this.hud.showBanner(label, "Mereka akan tumbuh bila diberi makan", false, 2200, 1);
+        this.birthCount = 0;
+      }
+      this.markSave(); // bayi langsung bagian populasi tersimpan
+    }
+    this.pendingBirths.length = 0;
   }
 
   private separateFish(): void {

@@ -33,6 +33,7 @@ export class GameAudio {
   private lastHeartbeatAt = 0;
   private lastGrowAt = 0;
   private lastJuvenileAt = 0;
+  private lastBirthAt = 0;
   private lastDeniedAt = 0;
 
   constructor() {
@@ -209,6 +210,15 @@ export class GameAudio {
     if (now - this.lastJuvenileAt < 150) return;
     this.lastJuvenileAt = now;
     this.tone({ freq: 660, endFreq: 880, dur: 0.08, type: "triangle", vol: 0.16 });
+  }
+
+  /** Ciup kecil dua nada saat bayi ikan lahir (di-throttle seperti grow). */
+  birth(): void {
+    const now = performance.now();
+    if (now - this.lastBirthAt < 200) return;
+    this.lastBirthAt = now;
+    this.tone({ freq: 880, endFreq: 1175, dur: 0.07, type: "sine", vol: 0.16 });
+    this.tone({ freq: 1175, endFreq: 1568, dur: 0.09, type: "sine", vol: 0.14, delay: 0.06 });
   }
 
   grow(): void {

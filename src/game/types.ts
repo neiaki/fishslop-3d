@@ -7,6 +7,12 @@ export const TANK = {
   height: 22,
 } as const;
 
+/** Bola tabrakan dekorasi (dipakai kamera pull-in, sub, dan ikan). */
+export interface SphereCollider {
+  center: THREE.Vector3;
+  radius: number;
+}
+
 /** Kapasitas entitas bersama parser, pool, Game, dan buffer Rust (sumber tunggal). */
 export const MAX_FISH_COUNT = 42;
 export const MAX_FOOD_COUNT = 160;
@@ -88,6 +94,12 @@ export interface FishKindDef {
   size: number;
   /** Interval rata-rata antar coin yang dijatuhkan ikan dewasa (detik). */
   coinInterval: number;
+  /**
+   * Interval rata-rata antar kelahiran bayi (detik) untuk ikan dewasa —
+   * guppy cepat seperti aslinya, angel lambat supaya bayi gratisnya tidak
+   * merusak harga beli 600 coin. Bayi tetap harus makan untuk tumbuh.
+   */
+  breedInterval: number;
   palettes: number[];
   blurb: string;
 }
@@ -101,6 +113,7 @@ export const FISH_KINDS: Record<FishKindId, FishKindDef> = {
     speed: 2.1,
     size: 0.8,
     coinInterval: 6,
+    breedInterval: 15,
     palettes: [0xff8c42, 0xff5d8f, 0x4cc9f0, 0xf72585],
     blurb: "Kecil, murah, rajin menjatuhkan coin.",
   },
@@ -112,6 +125,7 @@ export const FISH_KINDS: Record<FishKindId, FishKindDef> = {
     speed: 2.7,
     size: 0.8,
     coinInterval: 4.5,
+    breedInterval: 35,
     palettes: [0x38bdf8, 0x818cf8, 0x22d3ee],
     blurb: "Gesit, neon menyala, coin lebih besar.",
   },
@@ -123,6 +137,7 @@ export const FISH_KINDS: Record<FishKindId, FishKindDef> = {
     speed: 1.8,
     size: 1.35,
     coinInterval: 7,
+    breedInterval: 70,
     palettes: [0xfacc15, 0xc084fc, 0xfb923c],
     blurb: "Anggun dan besar, coin paling bernilai.",
   },
@@ -186,6 +201,21 @@ export function fishLevel(bites: number): number {
 
 export const LEVEL_SCALE_MULT = [1, 1, 1, 1.15, 1.3] as const;
 export const LEVEL_COIN_MULT = [1, 1, 1, 1.5, 2.5] as const;
+
+/**
+ * Hanya ikan dewasa yang beranak (seperti Insaniquarium: bayi tidak
+ * melahirkan). Jeda acak per kelahiran diambil dari breedInterval jenisnya
+ * agar populasi tidak meledak serentak & tangki penuh tetap terasa langka.
+ */
+export function canBreed(stage: number): boolean {
+  return stage >= 2;
+}
+
+/** Jeda sampai kelahiran berikutnya: breedInterval × (0,7–1,3). `rand` di-clamp 0–1. */
+export function nextBreedDelay(kind: FishKindId, rand: number): number {
+  const r = Number.isFinite(rand) ? Math.min(1, Math.max(0, rand)) : 0.5;
+  return FISH_KINDS[kind].breedInterval * (0.7 + r * 0.6);
+}
 
 // ---------------------------------------------------------------------------
 // Upgrade
@@ -356,7 +386,10 @@ export function parseSaveData(raw: string | null): ParsedSave | null {
     // Egg dipulihkan bila tersimpan true (ketat) ATAU kuota sudah penuh
     // (migrasi save lama tanpa field eggReady).
     eggReady: d.eggReady === true || quotaCur >= quotaNeed,
-    wadsworth: d.wadsworth === true,
+    // Wadsworth kini bawaan permanen (tidak pernah dicabut), jadi nilai tersimpan
+    // lama apa pun dimigrasi menjadi dimiliki — field tetap ditulis save() untuk
+    // kompatibilitas pembaca lama dan kemungkinan fitur masa depan.
+    wadsworth: true,
   };
 }
 
