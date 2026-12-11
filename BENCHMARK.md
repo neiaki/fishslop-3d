@@ -73,16 +73,16 @@ bukti yang dinyatakan jujur di bawah.
 |---|---|---|---|
 | 1 | Gameplay & ekonomi | loop, kurva, soft-lock | **10/10** |
 | 2 | Visual 3D & dunia | model prosedural, tangki, cahaya | **10/10** |
-| 3 | Kontrol & kamera | third-person, pointer lock, sentuh | _panel final_ |
-| 4 | Audio & HUD/UX | synth, HUD, shop, banner | _panel final_ |
-| 5 | Performa kode | fixed-step, alokasi, pooling | _panel final_ |
-| 6 | Bug hunt & pengujian | test/tsc/build + edge case (satu-satunya yang menjalankan build) | _panel final_ |
-| 7 | Kesetiaan prompt & benchmark | prompt asli, clean-room, dokumen | _panel final_ |
-| 8 | Aksesibilitas & mobile | target sentuh, kontras, reduced-motion, responsive | _panel final_ |
-| 9 | Save & persistensi | round-trip save/load, korup, migrasi format | _panel final_ |
-| 10 | Render & GPU | draw call, shadow, geometri, anggaran frame tangki penuh | _panel final_ |
-| 11 | Game feel & polish | juice, feedback, keterbacaan momen permainan | _panel final_ |
-| 12 | Kualitas kode | strict TS, dead code, modularitas, konsistensi | _panel final_ |
+| 3 | Kontrol & kamera | third-person, pointer lock, sentuh | **10/10** |
+| 4 | Audio & HUD/UX | synth, HUD, shop, banner | **10/10** |
+| 5 | Performa kode | fixed-step, alokasi, pooling | **10/10** |
+| 6 | Bug hunt & pengujian | test/tsc/build + edge case (satu-satunya yang menjalankan build) | **10/10** |
+| 7 | Kesetiaan prompt & benchmark | prompt asli, clean-room, dokumen | **10/10** |
+| 8 | Aksesibilitas & mobile | target sentuh, kontras, reduced-motion, responsive | **10/10** |
+| 9 | Save & persistensi | round-trip save/load, korup, migrasi format | **10/10** |
+| 10 | Render & GPU | draw call, shadow, geometri, anggaran frame tangki penuh | **10/10** |
+| 11 | Game feel & polish | juice, feedback, keterbacaan momen permainan | **10/10** |
+| 12 | Kualitas kode | strict TS, dead code, modularitas, konsistensi | **10/10** |
 
 ## Hasil audit
 
