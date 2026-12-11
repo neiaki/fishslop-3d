@@ -7,6 +7,10 @@ export const TANK = {
   height: 19,
 } as const;
 
+/** Kapasitas entitas bersama parser, pool, Game, dan buffer Rust (sumber tunggal). */
+export const MAX_FISH_COUNT = 42;
+export const MAX_FOOD_COUNT = 160;
+
 /** Klamp posisi sebuah vektor di dalam tangki dengan margin dari dinding. */
 export function clampToTank(pos: THREE.Vector3, margin: number): THREE.Vector3 {
   pos.x = THREE.MathUtils.clamp(pos.x, -TANK.halfX + margin, TANK.halfX - margin);
@@ -104,10 +108,10 @@ export const FISH_KINDS: Record<FishKindId, FishKindDef> = {
     id: "tetra",
     name: "Neon Tetra",
     baseCost: 250,
-    coinValue: 12,
-    speed: 2.6,
+    coinValue: 13,
+    speed: 2.7,
     size: 0.8,
-    coinInterval: 5,
+    coinInterval: 4.5,
     palettes: [0x38bdf8, 0x818cf8, 0x22d3ee],
     blurb: "Gesit, neon menyala, coin lebih besar.",
   },
@@ -115,8 +119,8 @@ export const FISH_KINDS: Record<FishKindId, FishKindDef> = {
     id: "angel",
     name: "Angelfish",
     baseCost: 600,
-    coinValue: 30,
-    speed: 1.7,
+    coinValue: 32,
+    speed: 1.8,
     size: 1.35,
     coinInterval: 7,
     palettes: [0xfacc15, 0xc084fc, 0xfb923c],
@@ -153,7 +157,7 @@ export function levelBonus(level: number): number {
 /** Predator datang makin sering seiring naik level; lantai interval turun bertahap di level tinggi. */
 export function predatorInterval(level: number, rand: number): number {
   const base =
-    level <= 12 ? Math.max(14, 38 - level * 2.5) : Math.max(8, 14 - (level - 12) * 0.25);
+    level <= 12 ? Math.max(14, 36 - level * 2.5) : Math.max(8, 14 - (level - 12) * 0.25);
   return base + rand * 14;
 }
 
@@ -195,7 +199,8 @@ export const UPGRADES: UpgradeDef[] = [
     id: "engine",
     name: "Engine Sub",
     costs: [200, 450],
-    describe: (l) => (l >= 2 ? "Mesin turbo: kecepatan maks +64%" : "Mesin upgrade: kecepatan maks +36%"),
+    // Persentase mengikuti subSpeed: 7 -> 10 (+43%) -> 12 (+71%).
+    describe: (l) => (l >= 2 ? "Mesin turbo: kecepatan maks +71%" : "Mesin upgrade: kecepatan maks +43%"),
   },
   {
     id: "laser",
@@ -217,12 +222,12 @@ export function pelletBites(foodLevel: number): number {
 
 /** Kecepatan maks submarine per level engine. */
 export function subSpeed(engineLevel: number): number {
-  return engineLevel >= 3 ? 11.5 : engineLevel === 2 ? 9.5 : 7;
+  return engineLevel >= 3 ? 12 : engineLevel === 2 ? 10 : 7;
 }
 
 /** Cooldown antar-drop makanan per level Food Dropper (sumber tunggal). */
 export function dropCooldown(foodLevel: number): number {
-  return foodLevel >= 3 ? 0.24 : foodLevel === 2 ? 0.32 : 0.42;
+  return foodLevel >= 3 ? 0.24 : foodLevel === 2 ? 0.28 : 0.42;
 }
 
 /** Tier nilai coin (0 perak, 1 emas, 2 permata) — sumber tunggal warna & nada. */
@@ -230,8 +235,8 @@ export function coinTier(value: number): number {
   return value >= 25 ? 2 : value >= 10 ? 1 : 0;
 }
 
-/** Level maksimum tiap upgrade (sumber tunggal untuk Game & HUD). */
-export function maxUpgradeLevel(id: UpgradeDef["id"]): number {
+/** Level maksimum tiap upgrade (dipakai internal oleh upgradeCost). */
+function maxUpgradeLevel(id: UpgradeDef["id"]): number {
   return id === "laser" ? 2 : 3;
 }
 
@@ -268,7 +273,7 @@ export function prefersReducedMotion(): boolean {
 // Semua field disanitasi di sini; Game hanya men-spawn dari hasil bersih.
 // ---------------------------------------------------------------------------
 
-export interface ParsedSave {
+interface ParsedSave {
   coins: number;
   level: number;
   quotaCur: number;
@@ -323,7 +328,7 @@ export function parseSaveData(raw: string | null): ParsedSave | null {
       const eatenRaw =
         entry && typeof entry === "object" ? finiteInt((entry as { eaten?: unknown }).eaten, 0) : 0;
       fish.push({ kind, eaten: Math.min(9999, Math.max(0, eatenRaw)) });
-      if (fish.length >= 42) break;
+      if (fish.length >= MAX_FISH_COUNT) break;
     }
   }
 

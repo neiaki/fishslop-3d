@@ -9,7 +9,7 @@ import {
   type UpgradeDef,
 } from "./types";
 
-export interface HudCallbacks {
+interface HudCallbacks {
   onBuyFish: (kind: FishKindId) => void;
   onBuyUpgrade: (id: UpgradeDef["id"]) => void;
   onEgg: () => void;
@@ -51,6 +51,8 @@ export class Hud {
   private levelEl: HTMLElement;
   private quotaTextEl: HTMLElement;
   private quotaFillEl: HTMLElement;
+  private quotaStatEl: HTMLElement;
+  private quotaMilestoneTimer = 0;
   private fishEl: HTMLElement;
   private foodFillEl: HTMLElement;
   private eggBtn: HTMLButtonElement;
@@ -74,6 +76,8 @@ export class Hud {
   private lastLevel = -1;
   private lastQuotaCur = -1;
   private lastQuotaNeed = -1;
+  /** Frac kuota terakhir; -1 = belum pernah dilihat (frame pertama hanya kalibrasi). */
+  private lastQuotaFrac = -1;
   private lastFish = -1;
   private lastEgg = false;
   private lastMuted = false;
@@ -87,8 +91,8 @@ export class Hud {
           <span class="coin-icon"></span>
           <span class="value" id="coinsVal" aria-live="polite" aria-label="Jumlah coin">0</span>
         </div>
-        <div class="stat quota">
-          <div class="row"><span class="label" id="levelLbl">Level 1</span><span class="label" id="quotaTxt">0/75</span></div>
+        <div class="stat quota" id="statQuota">
+          <div class="row"><span class="label" id="levelLbl">Level 1</span><span class="label" id="quotaTxt">0/${quotaForLevel(1)}</span></div>
           <div class="quota-bar" id="quotaBar" role="progressbar" aria-label="Kemajuan kuota level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="quota-fill" id="quotaFill"></div></div>
         </div>
         <div class="stat"><span class="label">Ikan</span><span class="value" id="fishVal">0</span></div>
@@ -136,6 +140,7 @@ export class Hud {
     this.levelEl = $("#levelLbl");
     this.quotaTextEl = $("#quotaTxt");
     this.quotaFillEl = $("#quotaFill");
+    this.quotaStatEl = $("#statQuota");
     this.fishEl = $("#fishVal");
     this.foodFillEl = $("#foodFill");
     this.eggBtn = $("#eggBtn") as HTMLButtonElement;
@@ -231,12 +236,33 @@ export class Hud {
    * diantrekan (bukan dibuang) dan tampil setelahnya.
    */
   showBanner(main: string, sub = "", danger = false, durMs = 3400, priority?: number): void {
+    // Pengaman lapis HUD: banner yang sama persis tidak ditampilkan ulang
+    // saat masih tampil atau sudah ada di antrean (spam info sudah
+    // diagregasi di Game; ini mencegah duplikat lolos ke antrean).
+    // Dedupe hanya di pintu masuk ini — item yang tergeser oleh prioritas
+    // lebih tinggi diantrekan ulang lewat enqueueBanner di displayBanner,
+    // dan saat itu item tersebut masih currentItem, jadi cek currentItem
+    // di enqueueBanner akan salah menolak dirinya sendiri.
+    if (this.isDuplicateBanner(main, sub)) return;
     const prio = priority ?? (danger ? 3 : 1);
     if (this.bannerEl.classList.contains("show") && prio < this.currentPriority) {
       this.enqueueBanner({ main, sub, danger, durMs, priority: prio });
       return;
     }
     this.displayBanner({ main, sub, danger, durMs, priority: prio });
+  }
+
+  /** Duplikat persis berdasarkan main+sub, terhadap banner tampil maupun antrean. */
+  private isDuplicateBanner(main: string, sub: string): boolean {
+    if (
+      this.currentItem &&
+      this.bannerEl.classList.contains("show") &&
+      this.currentItem.main === main &&
+      this.currentItem.sub === sub
+    ) {
+      return true;
+    }
+    return this.bannerQueue.some((item) => item.main === main && item.sub === sub);
   }
 
   private enqueueBanner(item: BannerItem): void {
@@ -287,6 +313,17 @@ export class Hud {
     this.coinsStatEl.classList.add("pulse");
   }
 
+  /** Glow sesaat stat kuota (kelas `milestone`, styling di CSS); lepas setelah ~600ms. */
+  private triggerQuotaMilestone(): void {
+    this.quotaStatEl.classList.remove("milestone");
+    void this.quotaStatEl.offsetWidth; // restart animasi CSS bila milestone beruntun (50% -> 100%)
+    this.quotaStatEl.classList.add("milestone");
+    window.clearTimeout(this.quotaMilestoneTimer);
+    this.quotaMilestoneTimer = window.setTimeout(() => {
+      this.quotaStatEl.classList.remove("milestone");
+    }, 600);
+  }
+
   update(s: HudState): void {
     if (s.coins !== this.lastCoins) {
       this.lastCoins = s.coins;
@@ -304,10 +341,30 @@ export class Hud {
       this.quotaFillEl.style.width = `${frac * 100}%`;
       this.quotaFillEl.classList.toggle("full", frac >= 1);
       this.quotaBarEl.setAttribute("aria-valuenow", String(Math.round(frac * 100)));
+      // Milestone hanya pada transisi naik melewati 50%/100%; frac turun
+      // (mis. kuota reset naik level) mengkalibrasi ulang sehingga milestone
+      // bisa terpicu lagi di level berikutnya. Frame pertama dilewati agar
+      // save lama tidak langsung memicu milestone saat dimuat.
+      const prevFrac = this.lastQuotaFrac;
+      this.lastQuotaFrac = frac;
+      if (
+        prevFrac >= 0 &&
+        ((prevFrac < 0.5 && frac >= 0.5) || (prevFrac < 1 && frac >= 1))
+      ) {
+        this.triggerQuotaMilestone();
+      }
     }
     if (s.fishCount !== this.lastFish) {
+      const prevFish = this.lastFish;
       this.lastFish = s.fishCount;
       this.fishEl.textContent = String(s.fishCount);
+      // Pop hanya saat jumlah naik (ikan baru datang/dibeli), re-trigger
+      // animasi seperti pulseCoins; frame pertama dan penurunan tidak memicu.
+      if (prevFish >= 0 && s.fishCount > prevFish) {
+        this.fishEl.classList.remove("pop");
+        void this.fishEl.offsetWidth; // restart animasi CSS
+        this.fishEl.classList.add("pop");
+      }
     }
     const foodPct = Math.round(Math.min(1, Math.max(0, s.foodFrac)) * 100);
     this.foodFillEl.style.width = `${foodPct}%`;
@@ -341,6 +398,8 @@ export class Hud {
       entry.cost.textContent = `${cost} coin`;
       entry.owned.textContent = s.counts[kind] > 0 ? `×${s.counts[kind]}` : "";
       entry.btn.disabled = s.coins < cost;
+      // Ikan tidak punya status MAX (harga selalu angka), jadi cukup cek coin.
+      entry.btn.classList.toggle("affordable", s.coins >= cost);
     }
 
     const levelOf = (id: UpgradeDef["id"]) =>
@@ -354,10 +413,12 @@ export class Hud {
         entry.cost.textContent = "MAX";
         entry.btn.disabled = true;
         entry.btn.classList.add("maxed");
+        entry.btn.classList.remove("affordable");
       } else {
         entry.cost.textContent = `${cost} coin — Lv${level} → ${level + 1}`;
         entry.btn.disabled = s.coins < cost;
         entry.btn.classList.remove("maxed");
+        entry.btn.classList.toggle("affordable", s.coins >= cost);
       }
       entry.desc.textContent = level === 0 && def.id === "laser" ? def.describe(0) : def.describe(level);
     }

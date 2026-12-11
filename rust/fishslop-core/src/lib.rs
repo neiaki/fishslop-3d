@@ -5,6 +5,18 @@
 //! TypeScript tetap menangani rendering, animasi, makan/tumbuh, dan ekonomi.
 //! Fungsi intinya murni beroperasi pada slice `f32`, sehingga bisa ditest
 //! native dengan `cargo test` tanpa browser/WASM.
+//!
+//! Divergensi sengaja vs jalur fallback TS (`Fish.ts`): tiga perilaku di
+//! inti Rust ini TIDAK ada di fallback, sehingga ikan yang digerakkan WASM
+//! terasa lebih hidup daripada ikan fallback — divergensi kecil yang
+//! disengaja, bukan bug paritas:
+//! 1. soft-steering dinding diperkuat oleh komponen heading (head-pos)
+//!    menuju dinding saat kepala dekat dinding;
+//! 2. wander melambat (arrival) saat target tinggal < 2 unit;
+//! 3. kabur dari predator yang sangat dekat (< 4 unit) mendapat komponen
+//!    dodge tegak lurus `cross(arah_kabur, sumbu-Y)`.
+//!
+//! Layout stride tidak berubah oleh ketiganya, jadi `CORE_VERSION` tetap.
 
 /// Jumlah float per ikan pada buffer input:
 /// [pos.x,pos.y,pos.z, head.x,head.y,head.z, wander.x,wander.y,wander.z, stage, base_speed]
@@ -14,11 +26,41 @@ pub const FOOD_STRIDE: usize = 5;
 /// Jumlah float per ikan pada buffer output: [desired_vx, desired_vy, desired_vz, responsiveness]
 pub const OUT_STRIDE: usize = 4;
 
+/// Penguat antisipasi dinding berbasis heading: dorongan ekstra =
+/// komponen heading menuju dinding × kedekatan kepala × speed × konstanta
+/// ini. 2.0 membuat belokan terasa lebih awal tanpa menabrak kaca.
+const WALL_HEADING_GAIN: f32 = 2.0;
+/// Radius arrival wander: di bawah jarak ini kecepatan wander meluruh.
+const WANDER_ARRIVAL_RADIUS: f32 = 2.0;
+/// Lantai faktor arrival wander agar ikan tidak benar-benar berhenti jauh
+/// sebelum target (tetap merayap masuk, tidak berputar-putar di titik).
+const WANDER_MIN_ARRIVAL: f32 = 0.25;
+/// Predator lebih dekat dari ini memicu dodge tegak lurus saat kabur.
+const DODGE_RADIUS: f32 = 4.0;
+/// Fraksi kecepatan kabur yang dipakai sebagai besaran komponen dodge.
+const DODGE_FRACTION: f32 = 0.35;
+
 fn dist_sq(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32) -> f32 {
     let dx = bx - ax;
     let dy = by - ay;
     let dz = bz - az;
     dx * dx + dy * dy + dz * dz
+}
+
+/// Besaran dorongan antisipasi ke dalam tangki dari satu dinding.
+/// `head_dist` = jarak kepala ke dinding itu; `heading_toward` = komponen
+/// satuan heading (head-pos ternormalisasi) yang mengarah ke dinding itu
+/// (<= 0 berarti menjauhi/ sejajar, tidak ada dorongan). Dorongan tumbuh
+/// proporsional komponen heading DAN kedekatan kepala, jadi ikan yang
+/// berenang lurus ke kaca membelok lebih awal daripada yang sekadar dekat
+/// tapi sudah berbalik arah. Tanpa alokasi, O(1) per dinding.
+fn heading_wall_push(head_dist: f32, heading_toward: f32, margin: f32, speed: f32) -> f32 {
+    if heading_toward <= 0.0 || head_dist >= margin {
+        return 0.0;
+    }
+    // Kepala sudah menembus dinding (dist negatif) -> kedekatan dibatasi 1.
+    let proximity = ((margin - head_dist) / margin).clamp(0.0, 1.0);
+    heading_toward * proximity * speed * WALL_HEADING_GAIN
 }
 
 /// Keputusan AI satu step untuk semua ikan. Layout buffer didokumentasikan
@@ -64,10 +106,25 @@ pub fn compute_desired_into(
             dz = pz - p[2];
             let len = (dx * dx + dy * dy + dz * dz).sqrt();
             if len > 1e-6 {
-                let s = base_speed * 1.6 * stage_speed / len;
+                // Arah kabur satuan (termasuk bias ke atas di atas) disimpan
+                // sebelum diskalakan: dipakai untuk komponen dodge di bawah.
+                let (ux, uz) = (dx / len, dz / len);
+                let flee_speed = base_speed * 1.6 * stage_speed;
+                let s = flee_speed / len;
                 dx *= s;
                 dy *= s;
                 dz *= s;
+                // Dodge tegak lurus saat predator sangat dekat: cross(u, Y)
+                // = (-uz, 0, ux) memberi belokan menyamping yang murni
+                // deterministik dari geometri (tanpa RNG/phase baru), jadi
+                // ikan meliuk mengelak alih-alih selalu kabur lurus. Bila
+                // kabur murni vertikal komponen ini nol dengan alami.
+                // (Divergensi sengaja dari fallback TS — lihat catatan modul.)
+                if pred_dist_sq < DODGE_RADIUS * DODGE_RADIUS {
+                    let dodge = flee_speed * DODGE_FRACTION;
+                    dx += -uz * dodge;
+                    dz += ux * dodge;
+                }
             }
             responsiveness = 6.0;
         } else {
@@ -116,7 +173,12 @@ pub fn compute_desired_into(
                 let len_sq = dx * dx + dy * dy + dz * dz;
                 if len_sq > 0.001 {
                     let len = len_sq.sqrt();
-                    let s = speed * 0.55 / len;
+                    // Arrival: kecepatan wander meluruh halus di dalam radius
+                    // 2 unit (clamp(dist/2, 0.25, 1)) supaya ikan tidak
+                    // overshoot lalu berputar balik di sekitar target.
+                    // (Divergensi sengaja dari fallback TS — lihat modul.)
+                    let arrival = (len / WANDER_ARRIVAL_RADIUS).clamp(WANDER_MIN_ARRIVAL, 1.0);
+                    let s = speed * 0.55 * arrival / len;
                     dx *= s;
                     dy *= s;
                     dz *= s;
@@ -148,6 +210,29 @@ pub fn compute_desired_into(
         if py > tank_height - 1.6 {
             dy -= (py - (tank_height - 1.6)) * speed;
         }
+
+        // Antisipasi dinding berbasis heading: head-pos adalah proksi arah
+        // hadap; bila kepala dekat dinding dan heading menujunya, dorongan
+        // diperkuat proporsional komponen heading ke dinding itu (bukan
+        // hanya jarak seperti di atas) — ikan membelok lebih awal dan tidak
+        // menempel kaca. (Divergensi sengaja dari fallback TS — lihat modul.)
+        let (mut heading_x, mut heading_y, mut heading_z) = (hx - px, hy - py, hz - pz);
+        let heading_len = (heading_x * heading_x + heading_y * heading_y + heading_z * heading_z).sqrt();
+        if heading_len > 1e-6 {
+            heading_x /= heading_len;
+            heading_y /= heading_len;
+            heading_z /= heading_len;
+        } else {
+            heading_x = 0.0;
+            heading_y = 0.0;
+            heading_z = 0.0;
+        }
+        dx -= heading_wall_push(tank_half_x - hx, heading_x, m, speed);
+        dx += heading_wall_push(hx + tank_half_x, -heading_x, m, speed);
+        dz -= heading_wall_push(tank_half_z - hz, heading_z, m, speed);
+        dz += heading_wall_push(hz + tank_half_z, -heading_z, m, speed);
+        dy += heading_wall_push(hy, -heading_y, 1.6, speed);
+        dy -= heading_wall_push(tank_height - hy, heading_y, 1.6, speed);
 
         let o = i * OUT_STRIDE;
         out[o] = dx;
@@ -272,5 +357,67 @@ mod tests {
         let out = &mut [0.0f32; OUT_STRIDE];
         compute_desired_into(&fish, &[], None, 24.0, 15.0, 19.0, out);
         assert!(out[0] > 0.0, "soft steering harus mendorong ke dalam: {}", out[0]);
+    }
+
+    #[test]
+    fn dinding_antisipasi_heading_menguatkan_dorongan() {
+        // Posisi, wander, stage, speed sama persis; yang berbeda hanya arah
+        // hadap (head-pos). Ikan yang menghadap dinding kanan harus didorong
+        // jauh lebih kuat ke dalam daripada yang sudah berbalik menjauhi.
+        let mut menuju = satu_ikan(0.0, 2.1, [24.0, 8.0, 0.0]);
+        menuju[0] = 22.0;
+        menuju[3] = 22.4; // head di kanan badan: heading +X ke dinding (24)
+        let mut menjauhi = satu_ikan(0.0, 2.1, [24.0, 8.0, 0.0]);
+        menjauhi[0] = 22.0;
+        menjauhi[3] = 21.6; // heading -X: sudah menjauhi dinding kanan
+        let out_menuju = &mut [0.0f32; OUT_STRIDE];
+        let out_menujau = &mut [0.0f32; OUT_STRIDE];
+        compute_desired_into(&menuju, &[], None, 24.0, 15.0, 19.0, out_menuju);
+        compute_desired_into(&menjauhi, &[], None, 24.0, 15.0, 19.0, out_menujau);
+        assert!(
+            out_menuju[0] < out_menujau[0] - 1.0,
+            "heading ke dinding harus memperkuat dorongan: menuju={} menjauhi={}",
+            out_menuju[0],
+            out_menujau[0]
+        );
+    }
+
+    #[test]
+    fn wander_melambat_saat_dekat_target() {
+        // Jarak wander 1 unit (< 2) -> arrival 0.5x; jarak 10 tetap penuh.
+        let dekat = satu_ikan(0.0, 2.1, [1.0, 8.0, 0.0]);
+        let jauh = satu_ikan(0.0, 2.1, [10.0, 8.0, 0.0]);
+        let out_dekat = &mut [0.0f32; OUT_STRIDE];
+        let out_jauh = &mut [0.0f32; OUT_STRIDE];
+        compute_desired_into(&dekat, &[], None, 24.0, 15.0, 19.0, out_dekat);
+        compute_desired_into(&jauh, &[], None, 24.0, 15.0, 19.0, out_jauh);
+        assert!(out_jauh[0] > 0.8, "wander jauh harus kecepatan penuh: {}", out_jauh[0]);
+        assert!(
+            out_dekat[0] > 0.2 && out_dekat[0] < out_jauh[0] * 0.65,
+            "wander dekat harus meluruh (tidak overshoot): dekat={} jauh={}",
+            out_dekat[0],
+            out_jauh[0]
+        );
+    }
+
+    #[test]
+    fn kabur_dekat_menambah_dodge_tegak_lurus() {
+        // Predator 2 unit (< 4): ada komponen dodge tegak lurus cross(u, Y).
+        let fish = satu_ikan(0.0, 2.1, [10.0, 8.0, 0.0]);
+        let out_kiri = &mut [0.0f32; OUT_STRIDE];
+        compute_desired_into(&fish, &[], Some([-2.0, 8.0, 0.0]), 24.0, 15.0, 19.0, out_kiri);
+        assert!(out_kiri[0] > 0.5, "tetap kabur menjauhi predator kiri: {}", out_kiri[0]);
+        assert!(out_kiri[2] > 0.5, "dodge tegak lurus (+Z) saat predator dekat: {}", out_kiri[2]);
+
+        // Predator di kanan: tanda dodge berbalik deterministik dari geometri.
+        let out_kanan = &mut [0.0f32; OUT_STRIDE];
+        compute_desired_into(&fish, &[], Some([2.0, 8.0, 0.0]), 24.0, 15.0, 19.0, out_kanan);
+        assert!(out_kanan[2] < -0.5, "dodge harus berbalik (-Z) untuk predator kanan: {}", out_kanan[2]);
+
+        // Predator 6 unit (> 4, masih kabur): tanpa dodge, lurus menjauh.
+        let out_jauh = &mut [0.0f32; OUT_STRIDE];
+        compute_desired_into(&fish, &[], Some([-6.0, 8.0, 0.0]), 24.0, 15.0, 19.0, out_jauh);
+        assert!(out_jauh[0] > 0.5, "tetap kabur menjauhi predator: {}", out_jauh[0]);
+        assert!(out_jauh[2].abs() < 0.01, "tanpa dodge bila predator > 4 unit: {}", out_jauh[2]);
     }
 }

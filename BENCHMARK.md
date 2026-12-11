@@ -101,6 +101,8 @@ bukti yang dinyatakan jujur di bawah.
 - **Referensi 2D:** direktori `~/Code/experimental-projects/fishgame`
   **tidak ada di mesin ini** (diverifikasi) — game dibangun dari deskripsi
   loop di prompt, dinyatakan terbuka sejak putaran pembuatan
+- **Snapshot git:** tag `v1-muse-ember-1.1` menandai snapshot kode panel
+  final; teks skor akhir di file ini diperbarui setelah tag tersebut
 
 ### Skor putaran 1 → 2 (7 grader awal)
 
@@ -144,10 +146,10 @@ Bukti visual laser/egg close-up masih menunggu playtest pemilik.
 
 ### Gerbang teknis (snapshot terakhir sebelum panel final)
 
-- `bun test` — 30 pass, 0 fail (5 file: ekonomi, ikan, save, pool, WASM)
+- `bun test` — 31 pass, 0 fail (5 file: ekonomi, ikan, save, pool, WASM)
 - `cargo test` — 5 pass, 0 fail (inti Rust native: flee, seek, mengalah ke bayi, wander, dinding)
 - `bunx tsc --noEmit` — bersih, exit 0
-- `bun run build` — hijau; JS 609 kB (gzip 159 kB), CSS 8,8 kB, HTML 3,4 kB,
+- `bun run build` — hijau; JS 611 kB (gzip 159 kB), CSS 8,9 kB, HTML 3,4 kB,
   WASM 22 kB di `dist/wasm/` (peringatan chunk >500 kB adalah ukuran Three.js)
 - Browser headless — 0 console error; jalur Rust aktif (ikan berkumpul ke
   pellet, coin guppy dewasa terpotong magnet, predator spawn & terpantau)

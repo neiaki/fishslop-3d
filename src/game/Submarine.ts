@@ -16,6 +16,8 @@ export class Submarine {
   private wingL: THREE.Mesh;
   private wingR: THREE.Mesh;
   private beaconMat: THREE.MeshStandardMaterial;
+  private antenna: THREE.Mesh;
+  private propBlurMat: THREE.MeshBasicMaterial;
   private chuteTip = new THREE.Object3D();
   private noseTip = new THREE.Object3D();
 
@@ -59,6 +61,51 @@ export class Submarine {
     const stripe2 = new THREE.Mesh(new THREE.TorusGeometry(0.585, 0.05, 10, 32), accentMat);
     stripe2.position.z = 0.42;
     this.model.add(stripe2);
+
+    // Jendela samping menyala hangat (3 porthole per sisi) — gaya Nautilus.
+    // Posisi dihitung dari permukaan kapsul (radius 0,58; sumbu vertikal
+    // menyusut 0,92 oleh scale hull): |x| permukaan pada y=0,16 adalah
+    // ≈0,553 di bagian silinder tengah, sedikit lebih kecil di lengkung
+    // depan/belakang. Normal miring mengikuti gradien elipsoid di titik itu
+    // supaya cakram datar menempel tanpa tepi tertanam / melayang.
+    // Z dipilih di celah antar-stripe (stripe di z=-0,35 & 0,42) agar
+    // lingkaran tidak tertutup torus stripe.
+    const portholeMat = new THREE.MeshStandardMaterial({
+      color: 0xffd9a0,
+      emissive: 0xffa64d,
+      emissiveIntensity: 1.8,
+      roughness: 0.4,
+    });
+    const portholeGeo = new THREE.CircleGeometry(0.105, 20);
+    const portholeRows = [
+      { z: -0.66, x: 0.537, nz: -0.23 },
+      { z: 0.02, x: 0.553, nz: 0 },
+      { z: 0.68, x: 0.531, nz: 0.27 },
+    ];
+    for (const sx of [-1, 1]) {
+      for (const row of portholeRows) {
+        const normal = new THREE.Vector3(sx * 0.92, 0.32, row.nz).normalize();
+        const porthole = new THREE.Mesh(portholeGeo, portholeMat);
+        porthole.position.set(sx * row.x, 0.16, row.z).addScaledVector(normal, 0.015);
+        porthole.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+        this.model.add(porthole);
+      }
+    }
+
+    // Dua garis panel tipis memanjang di sisi hull (satu per sisi).
+    // Box tipis x=±0,56 (tebal 0,03) pada y=-0,14: permukaan hull di titik
+    // itu x≈0,56, jadi box separuh tertanam separuh menonjol sebagai garis
+    // timbul yang rapi. Panjang 1,0 tetap di dalam bagian silinder kapsul
+    // (|z|<=0,525) — permukaan tidak melengkung menjauh di rentang ini.
+    // Normal panel miring mengikuti permukaan agar tidak menembus miring.
+    const panelGeo = new THREE.BoxGeometry(0.03, 0.055, 1.0);
+    for (const sx of [-1, 1]) {
+      const normal = new THREE.Vector3(sx * 0.965, -0.26, 0).normalize();
+      const panel = new THREE.Mesh(panelGeo, darkMat);
+      panel.position.set(sx * 0.56, -0.14, 0).addScaledVector(normal, 0.006);
+      panel.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), normal);
+      this.model.add(panel);
+    }
 
     // Dome kaca depan — pilot berada di dalamnya, di depan ujung hull.
     const dome = new THREE.Mesh(new THREE.SphereGeometry(0.52, 28, 20), glassMat);
@@ -134,11 +181,17 @@ export class Submarine {
     beacon.position.set(0, 1.02, -0.35);
     this.model.add(beacon);
 
-    // Antena.
-    const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.7, 6), darkMat);
-    antenna.position.set(-0.3, 1.05, -0.45);
-    antenna.rotation.z = 0.25;
-    this.model.add(antenna);
+    // Antena: geometri digeser agar origin di pangkalnya, sehingga goyangan
+    // rotasi-z di update() berputar alami dari pangkal (bukan dari tengah).
+    // Pangkal dihitung dari posisi lama: tengah (-0,3, 1,05, -0,45) dikurangi
+    // setengah panjang sepanjang arah miring rotasi-z 0,25 — jadi batang dan
+    // ujungnya menempati tempat yang persis sama seperti sebelumnya.
+    const antennaGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.7, 6);
+    antennaGeo.translate(0, 0.35, 0);
+    this.antenna = new THREE.Mesh(antennaGeo, darkMat);
+    this.antenna.position.set(-0.214, 0.711, -0.45);
+    this.antenna.rotation.z = 0.25;
+    this.model.add(this.antenna);
 
     // Sirip samping (banking saat belok).
     const wingGeo = new THREE.BoxGeometry(0.95, 0.07, 0.5);
@@ -178,6 +231,22 @@ export class Submarine {
       bladePivot.rotation.z = (i / 3) * Math.PI * 2;
       this.propeller.add(bladePivot);
     }
+    // Cakram blur propeller: lingkaran di bidang putar (XY, radius = ujung
+    // bilah ±0,69) sedikit di belakang bilah. Opacity diatur di update()
+    // mengikuti kecepatan — nyaris tak terlihat saat diam, samar saat kencang
+    // sehingga bilah yang berputar cepat terbaca sebagai blur. DoubleSide
+    // karena kamera third-person melihat propeller dari belakang (-Z).
+    this.propBlurMat = new THREE.MeshBasicMaterial({
+      color: 0xcbd5e1,
+      transparent: true,
+      opacity: 0.03,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const propBlur = new THREE.Mesh(new THREE.CircleGeometry(0.69, 32), this.propBlurMat);
+    propBlur.position.set(0, 0, -0.04);
+    propBlur.renderOrder = 5;
+    this.propeller.add(propBlur);
     this.propeller.position.set(0, 0, -1.55);
     this.model.add(this.propeller);
 
@@ -198,6 +267,20 @@ export class Submarine {
       emissive: 0xffe9a8,
       emissiveIntensity: 1.2,
     });
+    // Kerucut cahaya dari tiap lampu: ConeGeometry terbuka (apex di lampu,
+    // melebar ke depan +Z sejauh 6 unit). Rotasi-x -90° memetakan apex lokal
+    // (+Y) ke -Z dan alasnya ke +Z, jadi apex tepat di posisi lampu dan
+    // kerucut terbuka ke depan. Aditif + opacity 0,05 + depthWrite false
+    // supaya hanya menambah cahaya lembut tanpa menutupi objek di belakangnya.
+    const coneMat = new THREE.MeshBasicMaterial({
+      color: 0xffe9a8,
+      transparent: true,
+      opacity: 0.05,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const coneGeo = new THREE.ConeGeometry(1.25, 6, 24, 1, true);
     for (const sx of [-1, 1]) {
       const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), lampMat);
       lamp.position.set(sx * 0.44, -0.24, 1.08);
@@ -205,6 +288,11 @@ export class Submarine {
       const halo = haloSprite(0xffe9a8, 0.45, 0.45);
       halo.position.copy(lamp.position);
       this.model.add(halo);
+      const cone = new THREE.Mesh(coneGeo, coneMat);
+      cone.rotation.x = -Math.PI / 2;
+      cone.position.set(sx * 0.44, -0.24, 1.08 + 3);
+      cone.renderOrder = 10;
+      this.model.add(cone);
     }
     const spot = new THREE.SpotLight(0xffe9b0, 60, 22, 0.55, 0.65, 1.2);
     spot.position.set(0, 0, 1.3);
@@ -331,6 +419,14 @@ export class Submarine {
     this.wingR.rotation.z += (-0.18 + strafeIn * 0.3 - this.wingR.rotation.z) * wingBlend;
 
     this.propeller.rotation.z -= (2 + this.speedMag * 2.4) * dt * (reducedMotion ? 0.3 : 1);
+    // Cakram blur makin tampak saat sub bergerak cepat; saat diam hanya 0,03.
+    this.propBlurMat.opacity = THREE.MathUtils.clamp(this.speedMag * 0.055, 0.03, 0.36);
+    // Antena meliuk halus di sumbu-z — amplitudo membesar mengikuti kecepatan
+    // dan berhenti total (kembali ke kemiringan dasar 0,25) saat reducedMotion.
+    const swayAmp = reducedMotion
+      ? 0
+      : THREE.MathUtils.clamp(this.speedMag * 0.028, 0, 0.14);
+    this.antenna.rotation.z = 0.25 + Math.sin(time * 2.8) * swayAmp;
     this.beaconMat.emissiveIntensity = reducedMotion ? 1.1 : Math.sin(time * 4.5) > 0.2 ? 3.2 : 0.25;
   }
 }

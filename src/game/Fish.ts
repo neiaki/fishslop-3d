@@ -147,6 +147,12 @@ export class Fish {
   private veilTop: THREE.Mesh | null = null;
   private pecL: THREE.Group | null = null;
   private pecR: THREE.Group | null = null;
+  private dorsal: THREE.Mesh | null = null;
+  private dorsalBaseX = 1;
+  private dorsalBaseY = 1;
+  private mouth: THREE.Mesh | null = null;
+  private mouthPulse = 0;
+  private turnBend = 0;
   private bodyMat: THREE.MeshStandardMaterial;
   private finMat: THREE.MeshStandardMaterial;
   /** Material/geometri per-instance lain (belly, tail, stripe, veil) untuk dispose. */
@@ -175,15 +181,25 @@ export class Fish {
     const vis = VISUALS[kindId];
     const [len, hgt, wid] = vis.body;
 
+    // Jitter hue/lightness kecil per individu supaya ikan sejenis tidak identik;
+    // dipakai konsisten oleh semua material turunan warna dasar di bawah.
+    const fishColor = new THREE.Color(colorHex)
+      .offsetHSL(
+        (Math.random() - 0.5) * 0.04,
+        (Math.random() - 0.5) * 0.1,
+        (Math.random() - 0.5) * 0.12,
+      )
+      .getHex();
+
     this.bodyMat = new THREE.MeshStandardMaterial({
-      color: colorHex,
+      color: fishColor,
       roughness: 0.42,
       metalness: 0.12,
-      emissive: colorHex,
+      emissive: fishColor,
       emissiveIntensity: 0.12,
     });
     this.finMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(colorHex).multiplyScalar(0.75),
+      color: new THREE.Color(fishColor).multiplyScalar(0.75),
       roughness: 0.55,
       transparent: true,
       opacity: 0.9,
@@ -200,7 +216,7 @@ export class Fish {
 
     // Perut lebih terang di bagian bawah badan (dua-warna).
     const bellyMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(colorHex).lerp(new THREE.Color(0xffffff), 0.5),
+      color: new THREE.Color(fishColor).lerp(new THREE.Color(0xffffff), 0.5),
       roughness: 0.55,
     });
     this.extraMats.push(bellyMat);
@@ -211,8 +227,8 @@ export class Fish {
 
     // Ekor berbentuk per jenis pada pivot supaya bisa bergoyang (wag).
     const tailMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(colorHex).lerp(new THREE.Color(0xffffff), 0.2),
-      emissive: colorHex,
+      color: new THREE.Color(fishColor).lerp(new THREE.Color(0xffffff), 0.2),
+      emissive: fishColor,
       emissiveIntensity: 0.25,
       roughness: 0.5,
       transparent: true,
@@ -231,7 +247,10 @@ export class Fish {
     // Sirip punggung segitiga mengikuti tulang punggung.
     const dorsal = new THREE.Mesh(DORSAL_SHAPE_GEO, this.finMat);
     dorsal.position.set(len * 0.16, hgt * 0.36, 0);
-    dorsal.scale.set(kindId === "angel" ? 1.6 : 1.15, kindId === "angel" ? 1.35 : 1, 1);
+    this.dorsalBaseX = kindId === "angel" ? 1.6 : 1.15;
+    this.dorsalBaseY = kindId === "angel" ? 1.35 : 1;
+    dorsal.scale.set(this.dorsalBaseX, this.dorsalBaseY, 1);
+    this.dorsal = dorsal;
     this.model.add(dorsal);
 
     // Sirip dada kecil di kedua sisi, pada pivot supaya bisa mengepak.
@@ -270,6 +289,7 @@ export class Fish {
     const mouth = new THREE.Mesh(mouthGeo, mouthMat);
     mouth.scale.set(0.1, 0.12, 0.16);
     mouth.position.set(len * 0.5, -hgt * 0.05, 0);
+    this.mouth = mouth;
     this.model.add(mouth);
 
     // Garis neon khas Neon Tetra.
@@ -303,7 +323,7 @@ export class Fish {
     // dari punggung (atas) dan perut (bawah), bukan persegi translusen.
     if (vis.veil) {
       const veilMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(colorHex).lerp(new THREE.Color(0xffffff), 0.45),
+        color: new THREE.Color(fishColor).lerp(new THREE.Color(0xffffff), 0.45),
         transparent: true,
         opacity: 0.55,
         depthWrite: false,
@@ -446,7 +466,20 @@ export class Fish {
     const wagFreq = 5 + spd * 2.4;
     const wagAmp = (0.3 + Math.min(0.4, spd * 0.06)) * wagScale;
     this.tailPivot.rotation.y = Math.sin(time * wagFreq + this.phase) * wagAmp;
-    this.model.rotation.y = Math.sin(time * wagFreq + this.phase) * 0.09 * wagScale;
+    // Lengkung badan ekstra saat membelok: dirVec tertinggal dari arah velocity
+    // sesaat, komponen-Y cross product-nya menandai belokan (positif = ke -Z).
+    const turnTarget =
+      spd > 0.15
+        ? THREE.MathUtils.clamp(
+            this.dirVec.z * this.tmpV.x - this.dirVec.x * this.tmpV.z,
+            -1,
+            1,
+          )
+        : 0;
+    this.turnBend += (turnTarget - this.turnBend) * Math.min(1, dt * 6);
+    this.model.rotation.y =
+      Math.sin(time * wagFreq + this.phase) * 0.09 * wagScale +
+      this.turnBend * 0.28 * wagScale;
     if (this.veilBottom && this.veilTop) {
       this.veilBottom.rotation.y = Math.sin(time * wagFreq + this.phase + 0.7) * 0.35 * wagScale;
       this.veilTop.rotation.y = -Math.sin(time * wagFreq + this.phase + 0.7) * 0.35 * wagScale;
@@ -468,6 +501,13 @@ export class Fish {
       if (head.distanceToSquared(food.position) < eatRadius * eatRadius) {
         food.active = false;
         this.eaten += food.bites;
+        // Mulut membuka sesaat + lunge mikro ke arah pellet (hanya saat makan,
+        // jadi jalur flee/coin tanpa pellet tidak terpengaruh).
+        this.mouthPulse = 1;
+        this.tmpV.copy(food.position).sub(pos);
+        if (this.tmpV.lengthSq() > 1e-6) {
+          this.velocity.addScaledVector(this.tmpV.normalize(), 0.5);
+        }
         ctx.onEat(this);
         const ns = growthStage(this.eaten);
         if (ns > this.stage) {
@@ -488,6 +528,28 @@ export class Fish {
         dropPos.y -= 0.5 * this.stageScale();
         ctx.onCoin(dropPos, this.def.coinValue);
       }
+    }
+
+    // Mulut meluruh kembali ke skala dasar setelah membuka saat makan.
+    this.mouthPulse *= Math.exp(-6 * dt);
+    if (this.mouth) {
+      this.mouth.scale.set(
+        0.1 * (1 + this.mouthPulse * 0.6),
+        0.12 * (1 + this.mouthPulse * 0.9),
+        0.16 * (1 + this.mouthPulse * 0.3),
+      );
+    }
+    // Sirip dorsal tumbuh mengikuti tahap (di-lerp, bukan skala statis konstruktor).
+    if (this.dorsal) {
+      const dorsalTarget = STAGE_SCALE[this.stage];
+      const dCurX = this.dorsal.scale.x;
+      const dCurY = this.dorsal.scale.y;
+      const dK = Math.min(1, dt * 5);
+      this.dorsal.scale.set(
+        dCurX + (this.dorsalBaseX * dorsalTarget - dCurX) * dK,
+        dCurY + (this.dorsalBaseY * dorsalTarget - dCurY) * dK,
+        1,
+      );
     }
 
     // Skala tumbuh mulus + pulse sesaat saat naik tahap.

@@ -6,6 +6,8 @@
  * Game memakai jalur TypeScript murni — game tidak pernah mati karena Rust.
  */
 
+import { MAX_FISH_COUNT, MAX_FOOD_COUNT } from "./types";
+
 interface WasmExports {
   memory: WebAssembly.Memory;
   alloc_f32: (n: number) => number;
@@ -33,8 +35,8 @@ interface WasmExports {
  * membuat loader menolak artefak dan Game memakai jalur TS.
  */
 export const CORE_VERSION = 1;
-export const RUST_MAX_FISH = 42;
-export const RUST_MAX_FOOD = 160;
+export const RUST_MAX_FISH = MAX_FISH_COUNT;
+export const RUST_MAX_FOOD = MAX_FOOD_COUNT;
 export const FISH_STRIDE = 11;
 export const FOOD_STRIDE = 5;
 export const OUT_STRIDE = 4;

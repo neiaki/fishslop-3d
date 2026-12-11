@@ -20,8 +20,16 @@ export class GameAudio {
   private engineOsc: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
+  private ambienceSrc: AudioBufferSourceNode | null = null;
+  private ambienceFilter: BiquadFilterNode | null = null;
+  private ambienceGain: GainNode | null = null;
+  private ambienceLfo: OscillatorNode | null = null;
+  private ambienceLfoGain: GainNode | null = null;
   muted = false;
   private lastCoinAt = 0;
+  private coinComboCount = 0;
+  private lastCoinComboAt = 0;
+  private lastGrowlAt = 0;
   private lastGrowAt = 0;
   private lastJuvenileAt = 0;
   private lastDeniedAt = 0;
@@ -60,6 +68,29 @@ export class GameAudio {
       this.engineGain.gain.value = 0;
       this.engineOsc.connect(this.engineFilter).connect(this.engineGain).connect(this.master);
       this.engineOsc.start();
+      // Ambience bawah air kontinu: loop noise yang sama lewat lowpass rendah
+      // supaya terasa seperti air, bukan desis. LFO lambat menaik-turunkan
+      // gain pelan-pelan agar tidak monoton. Node dibuat sekali di sini
+      // (bukan per-frame); masuk ke master sehingga ikut 0 saat muted.
+      if (this.noiseBuffer) {
+        this.ambienceSrc = this.ctx.createBufferSource();
+        this.ambienceSrc.buffer = this.noiseBuffer;
+        this.ambienceSrc.loop = true;
+        this.ambienceFilter = this.ctx.createBiquadFilter();
+        this.ambienceFilter.type = "lowpass";
+        this.ambienceFilter.frequency.value = 380;
+        this.ambienceGain = this.ctx.createGain();
+        this.ambienceGain.gain.value = 0.035;
+        this.ambienceLfo = this.ctx.createOscillator();
+        this.ambienceLfo.type = "sine";
+        this.ambienceLfo.frequency.value = 0.08;
+        this.ambienceLfoGain = this.ctx.createGain();
+        this.ambienceLfoGain.gain.value = 0.012;
+        this.ambienceSrc.connect(this.ambienceFilter).connect(this.ambienceGain).connect(this.master);
+        this.ambienceLfo.connect(this.ambienceLfoGain).connect(this.ambienceGain.gain);
+        this.ambienceSrc.start();
+        this.ambienceLfo.start();
+      }
     }
     if (this.ctx.state === "suspended") {
       void this.ctx.resume().catch(() => {
@@ -120,12 +151,23 @@ export class GameAudio {
     src.start(t0, Math.random() * 0.5, dur + 0.05);
   }
 
-  /** Ding coin. Tier menaikkan nada; dibatasi 50ms antar bunyi agar tidak sumbang. */
+  /**
+   * Ding coin. Tier menaikkan nada; dibatasi 50ms antar bunyi agar tidak sumbang.
+   * Coin yang dikumpulkan beruntun dalam <1,2 dtk menaikkan nada bertingkat
+   * (ladder, maks +32% pada combo ke-8) supaya rentetan terasa makin seru.
+   */
   coin(tier: number): void {
     const now = performance.now();
     if (now - this.lastCoinAt < 50) return;
     this.lastCoinAt = now;
-    const base = 740 + tier * 220;
+    if (now - this.lastCoinComboAt < 1200) {
+      this.coinComboCount++;
+    } else {
+      this.coinComboCount = 0;
+    }
+    this.lastCoinComboAt = now;
+    const ladder = 1 + Math.min(this.coinComboCount, 8) * 0.04;
+    const base = (740 + tier * 220) * ladder;
     this.tone({ freq: base, dur: 0.12, type: "triangle", vol: 0.35 });
     this.tone({ freq: base * 1.5, dur: 0.18, type: "sine", vol: 0.3, delay: 0.05 });
   }
@@ -134,8 +176,22 @@ export class GameAudio {
     this.tone({ freq: 480 * (0.9 + Math.random() * 0.2), endFreq: 220, dur: 0.09, type: "triangle", vol: 0.25 });
   }
 
-  eat(): void {
-    this.tone({ freq: 620 * (0.92 + Math.random() * 0.16), endFreq: 900, dur: 0.06, type: "sine", vol: 0.12 });
+  /**
+   * Bunyi gigitan. `stage` opsional (0 bayi, 1 remaja, 2 dewasa — sama
+   * seperti growthStage): bayi sedikit lebih tinggi/lembut, dewasa sedikit
+   * lebih rendah. Default 1 membuat panggilan lama eat() tetap kompatibel.
+   */
+  eat(stage = 1): void {
+    const s = Number.isFinite(stage) ? Math.min(2, Math.max(0, Math.round(stage))) : 1;
+    const stagePitch = 1.12 - s * 0.1;
+    const stageVol = 0.1 + s * 0.02;
+    this.tone({
+      freq: 620 * (0.92 + Math.random() * 0.16) * stagePitch,
+      endFreq: 900 * stagePitch,
+      dur: 0.06,
+      type: "sine",
+      vol: stageVol,
+    });
   }
 
   growJuvenile(): void {
@@ -181,6 +237,43 @@ export class GameAudio {
     this.tone({ freq: 500, endFreq: 120, dur: 0.2, type: "triangle", vol: 0.3, delay: 0.08 });
   }
 
+  /**
+   * Geraman predator saat dekat (intensity 0..1, makin dekat makin besar).
+   * Sawtooth rendah 60-90Hz dengan wobble plus noise lemah, ~0,35 dtk.
+   * Throttle internal 280ms agar panggilan per-frame dari pemanggil tidak
+   * menumpuk suara; diabaikan bila muted / ctx belum dibuat (belum ada gesture).
+   */
+  growl(intensity = 1): void {
+    if (!this.ctx || !this.master || this.muted) return;
+    const now = performance.now();
+    if (now - this.lastGrowlAt < 280) return;
+    this.lastGrowlAt = now;
+    const n = Number.isFinite(intensity) ? Math.min(1, Math.max(0, intensity)) : 1;
+    const t0 = this.ctx.currentTime;
+    const dur = 0.35;
+    const baseFreq = 60 + n * 30;
+    const osc = this.ctx.createOscillator();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(baseFreq * 1.08, t0);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.92, t0 + dur);
+    // Wobble: LFO lewat GainNode ke parameter frekuensi, jadi nada bergetar organik.
+    const wobble = this.ctx.createOscillator();
+    wobble.type = "sine";
+    wobble.frequency.value = 9;
+    const wobbleGain = this.ctx.createGain();
+    wobbleGain.gain.value = 5 + n * 4;
+    wobble.connect(wobbleGain).connect(osc.frequency);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.14 + n * 0.22, t0);
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    osc.connect(gain).connect(this.master);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.02);
+    wobble.start(t0);
+    wobble.stop(t0 + dur + 0.02);
+    this.noise(dur, 0.04 + n * 0.06, 380);
+  }
+
   buy(): void {
     this.coin(1);
     this.tone({ freq: 1046, dur: 0.15, type: "triangle", vol: 0.2, delay: 0.09 });
@@ -203,5 +296,9 @@ export class GameAudio {
     [523, 659, 784, 1046, 1318].forEach((f, i) =>
       this.tone({ freq: f, dur: 0.22, type: "triangle", vol: 0.3, delay: i * 0.09 }),
     );
+    // Sparkle penutup: dua nada sine tinggi berdenyut setelah arpeggio dasar,
+    // tanpa mengubah timing nada-nada di atasnya.
+    this.tone({ freq: 2093, dur: 0.28, type: "sine", vol: 0.12, delay: 0.42 });
+    this.tone({ freq: 2637, dur: 0.34, type: "sine", vol: 0.1, delay: 0.5 });
   }
 }

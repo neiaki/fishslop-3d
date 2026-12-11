@@ -14,6 +14,8 @@ interface Bubble {
   speed: number;
   phase: number;
   scale: number;
+  /** Gelembung aliran peti: lahir & reset lagi dari celah peti, bukan acak di tangki. */
+  fromChest: boolean;
 }
 
 /** Membangun tangki akuarium: lantai pasir, kaca, dekorasi, dan ambience. */
@@ -24,7 +26,10 @@ export class World {
   private bubbles: Bubble[] = [];
   private bubbleMesh: THREE.InstancedMesh;
   private dummy = new THREE.Object3D();
-  private rayMat: THREE.MeshBasicMaterial;
+  /** Asal aliran gelembung peti (disalin dari posisi peti saat dibangun). */
+  private chestOrigin = new THREE.Vector3();
+  /** God-ray per-ray: material clone tersendiri supaya fase denyutnya beda-beda. */
+  private rayMats: Array<{ mat: THREE.MeshBasicMaterial; phase: number }> = [];
   private surface: THREE.Mesh;
   private surfaceMat: THREE.MeshBasicMaterial;
   private surfaceGeo: THREE.PlaneGeometry;
@@ -39,14 +44,17 @@ export class World {
     // --- Pencahayaan ------------------------------------------------------
     scene.add(new THREE.HemisphereLight(0xbfefff, 0x24443a, 1.0));
     const sun = new THREE.DirectionalLight(0xfff1c9, 1.7);
-    sun.position.set(11, 27, 8);
+    // Dipundurkan sepanjang sumbu cahaya ke jarak ~40 dari target: sudut
+    // tangki terdekat kini ber-kedalaman positif (tidak ter-clip near-plane)
+    // tanpa mengubah arah cahaya, frustum orto, atau biaya shadow map.
+    sun.position.set(19.9, 41.1, 14.4);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.left = -30;
     sun.shadow.camera.right = 30;
     sun.shadow.camera.top = 34;
     sun.shadow.camera.bottom = -30;
-    sun.shadow.camera.far = 70;
+    sun.shadow.camera.far = 85;
     sun.shadow.camera.near = 0.1;
     sun.shadow.bias = -0.0006;
     scene.add(sun);
@@ -278,6 +286,33 @@ export class World {
       this.grass.push({ group: clump, phase: rand() * Math.PI * 2 });
     }
 
+    // --- Kelp tinggi di dinding belakang -------------------------------------
+    // 5 bilah tegak (h 5-7) di z=-halfZ+2 sebagai siluet vertikal dinding
+    // belakang, dimasukkan ke this.grass agar sway + gate reducedMotion
+    // bekerja sama seperti rumput laut biasa. Bilah dipipihkan (pita kelp).
+    for (let i = 0; i < 5; i++) {
+      const kelp = new THREE.Group();
+      const h = 5 + rand() * 2;
+      const geo = new THREE.ConeGeometry(0.16, h, 6);
+      geo.translate(0, h / 2, 0);
+      geo.scale(1.8, 1, 0.5);
+      const kp = geo.attributes.position as THREE.BufferAttribute;
+      const bend = 0.9 + rand() * 0.6;
+      for (let vi = 0; vi < kp.count; vi++) {
+        const yv = kp.getY(vi);
+        const f = (yv / h) * (yv / h);
+        kp.setX(vi, kp.getX(vi) + f * bend);
+      }
+      geo.computeVertexNormals();
+      geo.rotateZ((rand() - 0.5) * 0.2);
+      const blade = new THREE.Mesh(geo, grassMat2);
+      blade.castShadow = true;
+      kelp.add(blade);
+      kelp.position.set(-18 + i * 9 + (rand() - 0.5) * 3, 0.1, -TANK.halfZ + 2);
+      scene.add(kelp);
+      this.grass.push({ group: kelp, phase: rand() * Math.PI * 2 });
+    }
+
     // --- Peti harta karun (dekorasi klasik akuarium) ------------------------
     const chest = new THREE.Group();
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.85 });
@@ -307,6 +342,8 @@ export class World {
     }
     chest.position.set(-TANK.halfX + 3.2, 0.15, -TANK.halfZ + 3);
     chest.rotation.y = 0.6;
+    // Asal aliran gelembung peti disalin dari sini (sumber posisi tunggal).
+    this.chestOrigin.copy(chest.position);
     scene.add(chest);
     this.decorColliders.push({
       center: chest.position.clone().setY(chest.position.y + 0.7),
@@ -330,8 +367,10 @@ export class World {
       for (let b = 0; b < vineBlades; b++) {
         const h = 2.6 + rand() * 1.8;
         const geo = new THREE.ConeGeometry(0.1, h, 5);
-        geo.translate(0, -h / 2, 0);
+        // ROTATE dulu (ujung cone mengarah ke bawah), BARU translate ke bawah:
+        // urutan terbalik membuat bilah naik ke atas tangki, bukan menggantung.
         geo.rotateZ(Math.PI + (rand() - 0.5) * 0.3);
+        geo.translate(0, -h / 2, 0);
         geo.translate((rand() - 0.5) * 0.6, 0, (rand() - 0.5) * 0.6);
         vineByMat[b % 2].push(geo);
       }
@@ -380,6 +419,94 @@ export class World {
       scene.add(star);
     }
 
+    // --- Kerang: setengah bola gepeng tersebar di pasir ----------------------
+    // 12 cangkang digabung per warna jadi 2 mesh (bukan 12 draw call).
+    const shellMats = [
+      new THREE.MeshStandardMaterial({ color: 0xf2c4a7, roughness: 0.55 }),
+      new THREE.MeshStandardMaterial({ color: 0xe9dcc0, roughness: 0.6 }),
+    ];
+    const shellByMat: THREE.BufferGeometry[][] = [[], []];
+    for (let i = 0; i < 12; i++) {
+      const s = 0.7 + rand() * 0.9;
+      const shellGeo = new THREE.SphereGeometry(0.32, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+      shellGeo.scale(s, s * 0.38, s * 0.85); // gepeng: kubah rendah rebah di pasir
+      shellGeo.rotateX((rand() - 0.5) * 0.3);
+      shellGeo.rotateY(rand() * Math.PI * 2);
+      shellGeo.translate(
+        (rand() - 0.5) * (TANK.halfX * 2 - 6),
+        0.18,
+        (rand() - 0.5) * (TANK.halfZ * 2 - 6),
+      );
+      shellByMat[i % 2].push(shellGeo);
+    }
+    shellByMat.forEach((geos, mi) => {
+      const merged = mergeGeometries(geos);
+      geos.forEach((g) => g.dispose());
+      if (merged) {
+        const shells = new THREE.Mesh(merged, shellMats[mi]);
+        shells.receiveShadow = true;
+        scene.add(shells);
+      }
+    });
+
+    // --- Gugus kerikil kecil -------------------------------------------------
+    // 6 gugus x 5-7 icosahedron kecil digabung jadi SATU mesh di pasir.
+    const pebbleMat = new THREE.MeshStandardMaterial({
+      color: 0x8a7f72,
+      roughness: 1,
+      flatShading: true,
+    });
+    const pebbleGeos: THREE.BufferGeometry[] = [];
+    for (let c = 0; c < 6; c++) {
+      const cx = (rand() - 0.5) * (TANK.halfX * 2 - 6);
+      const cz = (rand() - 0.5) * (TANK.halfZ * 2 - 6);
+      const count = 5 + Math.floor(rand() * 3);
+      for (let p = 0; p < count; p++) {
+        const r = 0.1 + rand() * 0.18;
+        const pebbleGeo = new THREE.IcosahedronGeometry(r, 0);
+        pebbleGeo.scale(1, 0.6, 1);
+        pebbleGeo.rotateY(rand() * Math.PI * 2);
+        pebbleGeo.translate(cx + (rand() - 0.5) * 1.1, 0.12 + r * 0.35, cz + (rand() - 0.5) * 1.1);
+        pebbleGeos.push(pebbleGeo);
+      }
+    }
+    const pebblesMerged = mergeGeometries(pebbleGeos);
+    pebbleGeos.forEach((g) => g.dispose());
+    if (pebblesMerged) {
+      const pebbles = new THREE.Mesh(pebblesMerged, pebbleMat);
+      pebbles.receiveShadow = true;
+      scene.add(pebbles);
+    }
+
+    // --- Lengkung batu latar (rock arch) -------------------------------------
+    // Dua pilar + balok atas digabung jadi 1 mesh siluet di belakang-tengah.
+    // Hanya pilar yang dapat collider supaya celah tengah tetap bisa dilalui.
+    const archZ = -TANK.halfZ + 4;
+    const archGeos: THREE.BufferGeometry[] = [];
+    for (const px of [-3.4, 3.4]) {
+      const pillarGeo = new THREE.IcosahedronGeometry(1.15, 1);
+      pillarGeo.scale(1, 2.5, 1); // ~5,8 tinggi, kaki terkubur sedikit di pasir
+      pillarGeo.rotateY(px);
+      pillarGeo.translate(px, 2.6, archZ);
+      archGeos.push(pillarGeo);
+    }
+    const beamGeo = new THREE.IcosahedronGeometry(1.15, 1);
+    beamGeo.scale(3.6, 0.95, 1.05); // membentang menutupi kedua pilar
+    beamGeo.rotateY(0.15);
+    beamGeo.translate(0, 5.6, archZ);
+    archGeos.push(beamGeo);
+    const archMerged = mergeGeometries(archGeos);
+    archGeos.forEach((g) => g.dispose());
+    if (archMerged) {
+      const arch = new THREE.Mesh(archMerged, rockMats[2]);
+      arch.castShadow = true;
+      arch.receiveShadow = true;
+      scene.add(arch);
+    }
+    for (const px of [-3.4, 3.4]) {
+      this.decorColliders.push({ center: new THREE.Vector3(px, 2.6, archZ), radius: 1.5 });
+    }
+
     // --- Sinar cahaya dari permukaan: bidang bertekstur gradien prosedural,
     // alpha memudar di kedua tepi dan ke bawah (bukan wedges kerucut keras).
     const rayCanvas = document.createElement("canvas");
@@ -401,7 +528,7 @@ export class World {
       rg.fillRect(0, 0, 64, 256);
     }
     const rayTex = new THREE.CanvasTexture(rayCanvas);
-    this.rayMat = new THREE.MeshBasicMaterial({
+    const rayBaseMat = new THREE.MeshBasicMaterial({
       map: rayTex,
       color: 0xbfefff,
       transparent: true,
@@ -412,7 +539,11 @@ export class World {
     });
     const rayGeo = new THREE.PlaneGeometry(3.4, TANK.height);
     for (let i = 0; i < 5; i++) {
-      const ray = new THREE.Mesh(rayGeo, this.rayMat);
+      // Clone per ray: opacity adalah properti material, jadi satu material
+      // bersama tidak bisa berdenyut dengan fase berbeda-beda per sinar.
+      const mat = rayBaseMat.clone();
+      this.rayMats.push({ mat, phase: (i / 5) * Math.PI * 2 });
+      const ray = new THREE.Mesh(rayGeo, mat);
       ray.position.set(-(TANK.halfX - 8) + i * ((TANK.halfX - 8) / 2) + rand() * 3, TANK.height / 2, (rand() - 0.5) * 12);
       ray.rotation.z = 0.3;
       ray.rotation.y = (i / 5) * Math.PI + rand() * 0.6;
@@ -462,13 +593,17 @@ export class World {
     // (identity) bisa terkunci di origin — jangan frustum-cull sama sekali.
     this.bubbleMesh.frustumCulled = false;
     for (let i = 0; i < bubbleCount; i++) {
+      // 18 gelembung pertama = aliran dari celah peti: x/z di sekitar peti,
+      // y disebar sepanjang kolom tangki agar alirannya terlihat sejak awal.
+      const fromChest = i < 18;
       this.bubbles.push({
-        x: (rand() - 0.5) * TANK.halfX * 2,
-        y: rand() * TANK.height,
-        z: (rand() - 0.5) * TANK.halfZ * 2,
+        x: fromChest ? this.chestOrigin.x + (rand() - 0.5) * 1.4 : (rand() - 0.5) * TANK.halfX * 2,
+        y: fromChest ? 1 + rand() * (TANK.height - 2) : rand() * TANK.height,
+        z: fromChest ? this.chestOrigin.z + (rand() - 0.5) * 1.2 : (rand() - 0.5) * TANK.halfZ * 2,
         speed: 0.7 + rand() * 1.3,
         phase: rand() * Math.PI * 2,
         scale: 0.5 + rand() * 1.1,
+        fromChest,
       });
     }
     scene.add(this.bubbleMesh);
@@ -486,9 +621,17 @@ export class World {
       b.y += b.speed * dt * (reducedMotion ? 0.25 : 1);
       b.x += Math.sin(t * 2 + b.phase) * dt * 0.35 * (reducedMotion ? 0 : 1);
       if (b.y > TANK.height - 0.4) {
-        b.y = 0.4;
-        b.x = (Math.random() - 0.5) * TANK.halfX * 2;
-        b.z = (Math.random() - 0.5) * TANK.halfZ * 2;
+        if (b.fromChest) {
+          // Gelembung peti lahir lagi dari celah tutup peti, bukan acak di tangki.
+          // Gate reducedMotion ikut dari gerak dasar di atas (naik 0,25x, tanpa goyang-x).
+          b.y = this.chestOrigin.y + 1.0;
+          b.x = this.chestOrigin.x + (Math.random() - 0.5) * 1.4;
+          b.z = this.chestOrigin.z + (Math.random() - 0.5) * 1.2;
+        } else {
+          b.y = 0.4;
+          b.x = (Math.random() - 0.5) * TANK.halfX * 2;
+          b.z = (Math.random() - 0.5) * TANK.halfZ * 2;
+        }
       }
       const s = b.scale * (0.7 + (b.y / TANK.height) * 0.7);
       this.dummy.position.set(b.x, b.y, b.z);
@@ -499,7 +642,10 @@ export class World {
     }
     this.bubbleMesh.instanceMatrix.needsUpdate = true;
 
-    this.rayMat.opacity = reducedMotion ? 0.09 : 0.085 + Math.sin(t * 0.5) * 0.025;
+    for (const ray of this.rayMats) {
+      // Fase sendiri per ray; reducedMotion = konstan (tanpa denyut sama sekali).
+      ray.mat.opacity = reducedMotion ? 0.09 : 0.085 + Math.sin(t * 0.5 + ray.phase) * 0.025;
+    }
     this.surfaceMat.opacity = reducedMotion ? 0.2 : 0.19 + Math.sin(t * 0.8) * 0.04;
     if (!reducedMotion) {
       // Gelombang permukaan air.

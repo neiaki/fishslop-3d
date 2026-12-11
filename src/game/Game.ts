@@ -16,6 +16,7 @@ import {
 import { Submarine } from "./Submarine";
 import {
   FISH_KINDS,
+  MAX_FISH_COUNT,
   SHOP_DIGIT_KEYS,
   SHOP_NUMPAD_KEYS,
   SHOP_ORDER,
@@ -42,7 +43,7 @@ import { World } from "./World";
 
 const SAVE_KEY = "fishslop-save-v1";
 const STEP = 1 / 60;
-const MAX_FISH = 42;
+const MAX_FISH = MAX_FISH_COUNT;
 
 interface SaveData {
   v: 1;
@@ -109,6 +110,10 @@ export class Game {
   /** Predator pertama datang dalam jendela interval L1 (35,5–49,5 dtk). */
   private predatorTimer = 40;
   private bubbleTrailT = 0;
+  /** Feeding Frenzy: heat 0..1 dari gigitan ikan; frenzyT sisa detik aktif (coin dewasa x2). */
+  private frenzyHeat = 0;
+  private frenzyT = 0;
+  private frenzyFxT = 0;
   private lastEatSound = 0;
   private hudT = 0;
   private dirtySave = false;
@@ -193,11 +198,13 @@ export class Game {
       reducedMotion: false,
       rustDesired: null,
       onEat: (f) => {
+        // Frenzy hanya naik dari gigitan saat permainan berjalan (bukan attract).
+        if (this.started) this.frenzyHeat = Math.min(1, this.frenzyHeat + 0.09);
         this.markSave(); // gigitan terakhir tidak hilang bila tab ditutup
         this.effects.burst(f.position, 0xd9b380, 4, 1.2, 0.3, 0.1);
         if (this.time - this.lastEatSound > 0.12) {
           this.lastEatSound = this.time;
-          this.audio.eat();
+          this.audio.eat(f.stage);
         }
       },
       onGrow: (f) => {
@@ -227,7 +234,7 @@ export class Game {
           this.effects.burst(f.position, 0xfde68a, 5, 1.2, 0.35, 0.11);
         }
       },
-      onCoin: (pos, value) => this.effects.spawnCoin(pos, value),
+      onCoin: (pos, value) => this.effects.spawnCoin(pos, this.frenzyT > 0 ? value * 2 : value),
     };
 
     this.buildEgg();
@@ -260,6 +267,7 @@ export class Game {
     window.addEventListener("storage", (e) => {
       if (e.key === SAVE_KEY && !this.suppressSaveFlush) {
         this.suppressSaveFlush = true;
+        this.dirtySave = false;
         window.location.reload();
       }
     });
@@ -535,6 +543,31 @@ export class Game {
       this.fireLaser(camForward);
     }
 
+    // --- Feeding Frenzy ---
+    // Cek aktivasi sebelum peluruhan: heat 1.0 hasil gigitan step sebelumnya
+    // tidak boleh tergerus di bawah ambang sebelum sempat menyala.
+    if (this.frenzyT > 0) {
+      this.frenzyT = Math.max(0, this.frenzyT - step);
+      if (this.frenzyT <= 0) {
+        this.hud.showBanner("Frenzy berakhir", "", false, 1800, 1);
+      } else {
+        this.frenzyFxT -= step;
+        if (this.frenzyFxT <= 0) {
+          this.frenzyFxT = 0.4;
+          this.effects.burst(this.sub.position, 0xfde68a, 6, 1.4, 0.4, 0.12);
+        }
+      }
+    } else if (this.frenzyHeat >= 1) {
+      this.frenzyT = 8;
+      this.frenzyHeat = 0.35;
+      this.frenzyFxT = 0.4;
+      this.audio.grow();
+      this.effects.burst(this.sub.position, 0xfbbf24, 32, 4.5, 0.8, 0.18);
+      this.hud.showBanner("FEEDING FRENZY!", "Coin ikan dewasa x2 selama 8 detik", false, 3400, 2);
+    } else {
+      this.frenzyHeat = Math.max(0, this.frenzyHeat - step * 0.05);
+    }
+
     // --- Ikan ---
     this.fishCtx.predatorPos =
       this.predator.active && this.predator.state !== "dead" ? this.predator.position : null;
@@ -692,6 +725,12 @@ export class Game {
       }
       this.predator.targetPos = nearest ? nearest.position : null;
 
+      // Growl predator makin keras/tinggi makin dekat ke buruannya (throttle di Audio).
+      if (nearest) {
+        const intensity = Math.min(1, Math.max(0, 1 - Math.sqrt(bestSq) / 14));
+        if (intensity > 0.25) this.audio.growl(intensity);
+      }
+
       // Cek tangkapan: mulut predator menyentuh ikan.
       if (nearest && (this.predator.state === "hunt" || this.predator.state === "enter")) {
         const mouth = this.predator.mouthPos(this.tmpV);
@@ -773,6 +812,9 @@ export class Game {
   }
 
   private collectCoin(value: number, pos: THREE.Vector3): void {
+    // Simulasi attract (menu) read-only terhadap ekonomi & save agar tab menu
+    // tidak menulis progres dan tidak memicu siklus reload antar-tab.
+    if (!this.started) return;
     this.coins += value;
     // Saat egg siap, coin masuk wallet saja — kuota tidak dibank melewati level.
     this.quotaCur = quotaAfterCollect(this.quotaCur, this.eggReady, value);
@@ -953,6 +995,9 @@ export class Game {
   }
 
   private save(): void {
+    // Guard konstruksi: suppress berarti tidak ada jalur tulis apa pun
+    // (termasuk throttle loop) — lihat flushSaveIfDirty.
+    if (this.suppressSaveFlush) return;
     // dirtySave hanya dibersihkan setelah setItem berhasil; lastSaveAt adalah
     // waktu percobaan terakhir untuk throttle retry.
     this.lastSaveAt = this.time;
@@ -981,11 +1026,12 @@ export class Game {
     try {
       raw = localStorage.getItem(SAVE_KEY);
     } catch {
+      // Storage tidak tersedia: mulai dari save baru bawaan konstruktor.
       return false;
     }
     if (!raw) return false;
     // Parsing + sanitasi terpusat di parseSaveData (types.ts, teruji tanpa
-    // browser): state tidak termutasi sebagian bila savecorrupt di tengah.
+    // browser): state tidak termutasi sebagian bila save korup di tengah.
     const p = parseSaveData(raw);
     if (!p) return false;
     this.coins = p.coins;
@@ -1030,29 +1076,29 @@ export class Game {
     desired.y = THREE.MathUtils.clamp(desired.y, 0.5, TANK.height - 0.3);
     desired.z = THREE.MathUtils.clamp(desired.z, -(TANK.halfZ - 0.3), TANK.halfZ - 0.3);
 
-    // Pull-in analitik iteratif: dorong kamera keluar dari bola tabrakan
-    // dekorasi besar (batu/karang/peti) — 3 pass agar antar-bola konvergen,
-    // lalu clamp ulang ke tangki karena dorongan bisa keluar kotak interior.
+    // Pull-in analitik iteratif: dorong kamera keluar dari bola tabrakan dekorasi.
+    // Pita nyaris-pusat (d < 0.3r) memakai arah sisi kamera halus kini agar sisi
+    // dorongan kontinu; re-clamp per pass dengan prioritas akhir: di dalam tangki.
     for (let pass = 0; pass < 3; pass++) {
       for (const col of this.world.decorColliders) {
         const dSq = desired.distanceToSquared(col.center);
         const r = col.radius;
         if (dSq >= r * r) continue;
-        if (dSq > 1e-6) {
-          const d = Math.sqrt(dSq);
-          desired.sub(col.center).multiplyScalar((r + 0.05) / d).add(col.center);
-        } else {
-          // Lintasan tepat lewat pusat bola: dorong menjauhi posisi sub.
-          const away = this.tmpV2.copy(desired).sub(this.sub.position);
+        const d = Math.sqrt(dSq);
+        if (d < 0.3 * r) {
+          const away = this.tmpV2.copy(this.camPosSmooth).sub(col.center);
+          if (away.lengthSq() < 1e-6) away.copy(desired).sub(this.sub.position);
           if (away.lengthSq() < 1e-6) away.set(0, 1, 0);
           away.normalize();
           desired.copy(col.center).addScaledVector(away, r + 0.05);
+        } else {
+          desired.sub(col.center).multiplyScalar((r + 0.05) / d).add(col.center);
         }
       }
+      desired.x = THREE.MathUtils.clamp(desired.x, -(TANK.halfX - 0.3), TANK.halfX - 0.3);
+      desired.y = THREE.MathUtils.clamp(desired.y, 0.5, TANK.height - 0.3);
+      desired.z = THREE.MathUtils.clamp(desired.z, -(TANK.halfZ - 0.3), TANK.halfZ - 0.3);
     }
-    desired.x = THREE.MathUtils.clamp(desired.x, -(TANK.halfX - 0.3), TANK.halfX - 0.3);
-    desired.y = THREE.MathUtils.clamp(desired.y, 0.5, TANK.height - 0.3);
-    desired.z = THREE.MathUtils.clamp(desired.z, -(TANK.halfZ - 0.3), TANK.halfZ - 0.3);
 
     if (!this.camInitialized) {
       this.camPosSmooth.copy(desired);

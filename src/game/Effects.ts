@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { clampToTank, coinTier, radialSpriteTexture, type CoinItem, type FoodItem } from "./types";
+import { MAX_FOOD_COUNT, clampToTank, coinTier, radialSpriteTexture, type CoinItem, type FoodItem } from "./types";
 
 interface Pellet extends FoodItem {
   mesh: THREE.Mesh;
@@ -34,11 +34,23 @@ interface Burst {
   count: number;
 }
 
+// Riak lantai saat pellet mendarat: ring datar yang mengembang & memudar.
+interface FloorRipple {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
+  active: boolean;
+  maxScale: number;
+}
+
 const BURST_PARTICLES = 48;
 const BURST_SLOTS = 28;
+const RIPPLE_SLOTS = 20;
+const RIPPLE_LIFE = 0.55;
 
 /**
- * Pool objek efek: pellet, coin, beam laser, dan burst partikel.
+ * Pool objek efek: pellet, coin, beam laser, burst partikel, dan riak lantai.
  * Semua dibuat sekali di awal lalu di-recycle — tidak ada alokasi per frame
  * di hot path, jadi game tetap stabil meski ikan beranak banyak.
  */
@@ -46,6 +58,10 @@ export class Effects {
   private pellets: Pellet[] = [];
   private coins: Coin[] = [];
   private bursts: Burst[] = [];
+  private ripples: FloorRipple[] = [];
+  private rippleCursor = 0;
+  // Jeda antar-percik magnet coin supaya burst pool (28 slot) tidak dibanjiri.
+  private magnetSparkleCooldown = 0;
   private beamCore: THREE.Mesh;
   private beamGlow: THREE.Mesh;
   private beamMatCore: THREE.MeshBasicMaterial;
@@ -59,7 +75,7 @@ export class Effects {
     // --- Pool pellet makanan ---
     const pelletGeo = new THREE.SphereGeometry(0.17, 10, 8);
     const pelletMat = new THREE.MeshStandardMaterial({ color: 0xd9b380, roughness: 0.85 });
-    for (let i = 0; i < 160; i++) {
+    for (let i = 0; i < MAX_FOOD_COUNT; i++) {
       const mesh = new THREE.Mesh(pelletGeo, pelletMat);
       mesh.visible = false;
       scene.add(mesh);
@@ -133,6 +149,25 @@ export class Effects {
     this.beamCore.renderOrder = 8;
     this.beamGlow.renderOrder = 8;
     scene.add(this.beamCore, this.beamGlow);
+
+    // --- Pool riak lantai: ring datar horizontal, material sendiri per slot
+    // supaya opacity tiap riak bisa memudar independen. Geometri dibagi.
+    const rippleGeo = new THREE.RingGeometry(0.78, 1, 40);
+    rippleGeo.rotateX(-Math.PI / 2); // rebah di lantai (normal menghadap atas)
+    for (let i = 0; i < RIPPLE_SLOTS; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xf5e6b8,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(rippleGeo, mat);
+      mesh.visible = false;
+      mesh.renderOrder = 2;
+      scene.add(mesh);
+      this.ripples.push({ mesh, mat, life: 0, maxLife: RIPPLE_LIFE, active: false, maxScale: 1 });
+    }
 
     // Pool burst partikel: buffer tetap per slot, dipakai ulang tanpa alokasi GPU.
     for (let s = 0; s < BURST_SLOTS; s++) {
@@ -231,8 +266,12 @@ export class Effects {
     const len = Math.max(0.1, this.tmpDir.length());
     this.tmpDir.normalize();
     this.tmpQ.setFromUnitVectors(this.beamUp, this.tmpDir);
-    this.applyBeam(this.beamCore, from, len, 0.045);
-    this.applyBeam(this.beamGlow, from, len, 0.13);
+    // Flicker energi: radius inti & glow berdenyut acak kecil tiap tembakan
+    // (showLaser dipanggil tiap frame saat menembak) agar beam tidak datar.
+    const coreFlicker = 0.82 + Math.random() * 0.36;
+    const glowFlicker = 0.85 + Math.random() * 0.3;
+    this.applyBeam(this.beamCore, from, len, 0.045 * coreFlicker);
+    this.applyBeam(this.beamGlow, from, len, 0.13 * glowFlicker);
     this.beamMatCore.color.set(color);
     this.beamMatGlow.color.set(color);
     this.beamMatCore.opacity = 0.95;
@@ -284,6 +323,25 @@ export class Effects {
     slot.mat.opacity = 1;
   }
 
+  // Riak lantai saat pellet pertama kali menjadi rest. Cursor round-robin
+  // menimpa slot terlama secara bergiliran — tanpa scan dan tanpa alokasi.
+  private spawnRipple(pos: THREE.Vector3, baseScale: number, reducedMotion: boolean): void {
+    const slot = this.ripples[this.rippleCursor];
+    if (!slot) return;
+    this.rippleCursor = (this.rippleCursor + 1) % RIPPLE_SLOTS;
+    slot.active = true;
+    slot.maxLife = RIPPLE_LIFE * (reducedMotion ? 0.7 : 1);
+    slot.life = slot.maxLife;
+    // Radius akhir sebanding ukuran pellet; reducedMotion memperkecil riak.
+    slot.maxScale = 0.95 * baseScale * (reducedMotion ? 0.65 : 1);
+    // Sedikit di bawah titik rest pellet agar ring tampak di permukaan pasir,
+    // bukan melayang tepat di tengah pellet.
+    slot.mesh.position.set(pos.x, Math.max(0.14, pos.y - 0.12), pos.z);
+    slot.mesh.scale.setScalar(slot.maxScale * 0.24);
+    slot.mesh.visible = true;
+    slot.mat.opacity = 0.7;
+  }
+
   update(
     dt: number,
     t: number,
@@ -311,8 +369,8 @@ export class Effects {
       }
       p.vel.y += (-1.15 - p.vel.y) * Math.min(1, dt * 3);
       p.mesh.position.addScaledVector(p.vel, dt);
-      p.mesh.position.x += Math.sin(t * 2.4 + p.seed) * dt * 0.3;
-      p.mesh.position.z += Math.cos(t * 2.1 + p.seed) * dt * 0.25;
+      p.mesh.position.x += Math.sin(t * 2.4 + p.seed) * dt * 0.3 * spinScale;
+      p.mesh.position.z += Math.cos(t * 2.1 + p.seed) * dt * 0.25 * spinScale;
       // Redam drift horizontal & tahan di dalam tangki — jangan tembus kaca.
       p.vel.x *= Math.exp(-1.5 * dt);
       p.vel.z *= Math.exp(-1.5 * dt);
@@ -322,10 +380,17 @@ export class Effects {
         p.mesh.position.y = 0.35 + (p.seed % 0.15);
         p.rest = true;
         p.restT = 5;
+        // Transisi rest pertama (cabang ini hanya tercapai saat belum rest):
+        // beri umpan balik "mendarat" lewat riak lantai.
+        this.spawnRipple(p.mesh.position, p.baseScale, reducedMotion);
       }
     }
 
     // Coin tenggelam, berputar, tertarik magnet sub saat dekat, diam di dasar ~18 dtk.
+    // Percik magnet hanya untuk coin terdekat yang tertarik (di luar radius
+    // kumpul 1.1) — menahan laju burst tanpa perlu alokasi posisi baru.
+    let nearestMagnetCoin: Coin | null = null;
+    let nearestMagnetDistSq = Infinity;
     for (const c of this.coins) {
       if (!c.active) continue;
       c.age += dt;
@@ -349,7 +414,7 @@ export class Effects {
         c.vel.x *= Math.exp(-1.2 * dt);
         c.vel.z *= Math.exp(-1.2 * dt);
         pos.addScaledVector(c.vel, dt);
-        pos.x += Math.sin(t * 2 + c.seed) * dt * 0.35;
+        pos.x += Math.sin(t * 2 + c.seed) * dt * 0.35 * spinScale;
         if (pos.y < 0.38) {
           pos.y = 0.32;
           c.rest = true;
@@ -364,6 +429,10 @@ export class Effects {
         const pull = 6.5 * (1 - Math.sqrt(distSq) / 2.6) + 2;
         this.tmpDir.copy(subPos).sub(pos).normalize();
         pos.addScaledVector(this.tmpDir, pull * dt);
+        if (distSq >= 1.1 * 1.1 && distSq < nearestMagnetDistSq) {
+          nearestMagnetDistSq = distSq;
+          nearestMagnetCoin = c;
+        }
       }
       clampToTank(pos, 0.35);
       if (distSq < 1.1 * 1.1) {
@@ -371,6 +440,31 @@ export class Effects {
         c.mesh.visible = false;
         c.mesh.rotation.x = 0;
         onCoin(c.value, pos);
+      }
+    }
+
+    // Percik magnet coin: peluang dt*1.5 per frame untuk coin terdekat saja,
+    // plus cooldown — panen terasa berenergi tanpa membanjiri burst pool.
+    // Hanya pakai slot bebas; burst publik menimpa slot lama saat penuh dan
+    // itu tidak boleh mencuri slot ledakan predator/telur yang penting.
+    this.magnetSparkleCooldown -= dt;
+    if (
+      nearestMagnetCoin &&
+      this.magnetSparkleCooldown <= 0 &&
+      Math.random() < dt * 1.5 * (reducedMotion ? 0.3 : 1)
+    ) {
+      let hasFreeSlot = false;
+      for (const b of this.bursts) {
+        if (!b.active) {
+          hasFreeSlot = true;
+          break;
+        }
+      }
+      if (hasFreeSlot) {
+        const tier = coinTier(nearestMagnetCoin.value);
+        const color = tier >= 2 ? 0xc084fc : tier === 1 ? 0xfde68a : 0xf5f5f4;
+        this.burst(nearestMagnetCoin.mesh.position, color, 5, 1.3, 0.35, 0.12);
+        this.magnetSparkleCooldown = 0.12;
       }
     }
 
@@ -399,16 +493,37 @@ export class Effects {
       const arr = b.positions;
       const damp = Math.exp(-2.2 * dt);
       const limit = b.count * 3;
-      for (let j = 0; j < limit; j += 3) {
+      let particleIndex = 0;
+      for (let j = 0; j < limit; j += 3, particleIndex++) {
         b.velocities[j] *= damp;
         b.velocities[j + 1] = b.velocities[j + 1] * damp + dt * 0.7; // gelembung naik pelan
         b.velocities[j + 2] *= damp;
         arr[j] += b.velocities[j] * dt;
         arr[j + 1] += b.velocities[j + 1] * dt;
         arr[j + 2] += b.velocities[j + 2] * dt;
+        // Drift samping sin halus berbasis index partikel: perpindahan tambahan
+        // bolak-balik (integral sinusoida terbatas) agar lintasan tidak kaku
+        // lurus, tanpa menyimpan velocity baru atau alokasi per frame.
+        arr[j] += Math.sin(t * 5.1 + particleIndex * 1.93) * dt * 0.45 * spinScale;
+        arr[j + 2] += Math.cos(t * 4.4 + particleIndex * 2.71) * dt * 0.35 * spinScale;
       }
       attr.needsUpdate = true;
       b.mat.opacity = Math.min(1, (b.life / b.maxLife) * 1.6);
+    }
+
+    // Riak lantai mengembang (ease-out) sambil memudar, lalu slot dikembalikan.
+    for (const r of this.ripples) {
+      if (!r.active) continue;
+      r.life -= dt;
+      if (r.life <= 0) {
+        r.active = false;
+        r.mesh.visible = false;
+        continue;
+      }
+      const prog = 1 - r.life / r.maxLife;
+      const ease = 1 - (1 - prog) * (1 - prog);
+      r.mesh.scale.setScalar(r.maxScale * (0.24 + 0.76 * ease));
+      r.mat.opacity = 0.7 * (1 - prog);
     }
   }
 }

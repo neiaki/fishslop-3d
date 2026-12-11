@@ -19,6 +19,13 @@ export class Predator {
   private finL = new THREE.Group();
   private finR = new THREE.Group();
   private bodyMat: THREE.MeshStandardMaterial;
+  // Material lure & mata disimpan sebagai field agar emissiveIntensity-nya
+  // bisa dianimasikan tiap frame (denyut lure, mata menyala saat hunt),
+  // bukan material lokal sekali pakai di konstruktor.
+  private eyeMat: THREE.MeshStandardMaterial;
+  private lureMat: THREE.MeshStandardMaterial;
+  private lureHaloMat: THREE.SpriteMaterial;
+  private lureHalo: THREE.Sprite;
 
   state: PredatorState = "idle";
   private hp = 3;
@@ -33,6 +40,13 @@ export class Predator {
   private stateT = 0;
   private flashT = 0;
   private snapT = 0;
+  // Fase animasi dekoratif diakumulasi dari delta waktu, bukan time*freq:
+  // frekuensi berubah mengikuti kecepatan/jarak buruan, dan fase yang
+  // diakumulasi tidak melompat saat time sesi sudah besar.
+  private lurePhase = 0;
+  private jawPhase = 0;
+  private swimPhase = 0;
+  private animTime = 0;
   private tmpQ = new THREE.Quaternion();
   private tmpV = new THREE.Vector3();
   private tmpDesired = new THREE.Vector3();
@@ -55,7 +69,7 @@ export class Predator {
       side: THREE.DoubleSide,
     });
     const toothMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
-    const eyeMat = new THREE.MeshStandardMaterial({
+    this.eyeMat = new THREE.MeshStandardMaterial({
       color: 0xef4444,
       emissive: 0xef4444,
       emissiveIntensity: 1.8,
@@ -112,7 +126,7 @@ export class Predator {
 
     // Mata menyala + tanduk.
     for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), eyeMat);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), this.eyeMat);
       eye.position.set(0.98, 0.38, side * 0.44);
       this.model.add(eye);
       const eyeHalo = haloSprite(0xef4444, 0.5, 0.55);
@@ -130,20 +144,20 @@ export class Predator {
     stem.position.set(0.42, 0.32, 0);
     stem.rotation.z = -0.5;
     this.lurePivot.add(stem);
-    const lure = new THREE.Mesh(
-      new THREE.SphereGeometry(0.17, 12, 10),
-      new THREE.MeshStandardMaterial({
-        color: 0x67e8f9,
-        emissive: 0x22d3ee,
-        emissiveIntensity: 1.8,
-        roughness: 0.3,
-      }),
-    );
+    this.lureMat = new THREE.MeshStandardMaterial({
+      color: 0x67e8f9,
+      emissive: 0x22d3ee,
+      emissiveIntensity: 1.8,
+      roughness: 0.3,
+    });
+    const lure = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), this.lureMat);
     lure.position.set(0.72, 0.78, 0);
     this.lurePivot.add(lure);
-    const lureHalo = haloSprite(0x22d3ee, 0.85, 0.65);
-    lureHalo.position.copy(lure.position);
-    this.lurePivot.add(lureHalo);
+    this.lureHalo = haloSprite(0x22d3ee, 0.85, 0.65);
+    this.lureHalo.position.copy(lure.position);
+    // Halo ikut berdenyut bersama bola lure (opacity & skala sprite).
+    this.lureHaloMat = this.lureHalo.material as THREE.SpriteMaterial;
+    this.lurePivot.add(this.lureHalo);
     this.lurePivot.position.set(0.55, 0.62, 0);
     this.model.add(this.lurePivot);
 
@@ -191,6 +205,15 @@ export class Predator {
       roughness: 0.4,
     });
     const pipGeo = new THREE.SphereGeometry(0.09, 10, 8);
+    // Pelat gelap tipis di belakang barisan pip supaya pip terbaca sebagai
+    // bar HP, bukan bola melayang. Anak model yang sama: ikut tak terlihat
+    // saat group disembunyikan (predator idle/nonaktif).
+    const hpPlate = new THREE.Mesh(
+      new THREE.BoxGeometry(2.14, 0.34, 0.05),
+      new THREE.MeshStandardMaterial({ color: 0x141021, roughness: 0.9 }),
+    );
+    hpPlate.position.set(0, 0.98, -0.1);
+    this.model.add(hpPlate);
     for (let i = 0; i < 8; i++) {
       const pip = new THREE.Mesh(pipGeo, pipMat);
       pip.position.set((i - 3.5) * 0.24, 0.98, 0);
@@ -235,6 +258,15 @@ export class Predator {
     this.state = "enter";
     this.stateT = 0;
     this.snapT = 0;
+    // Reset fase & glow animasi dekoratif ke baseline enter tiap spawn,
+    // supaya sisa nyala hunt/denyut kehidupan sebelumnya tidak terbawa.
+    this.lurePhase = 0;
+    this.jawPhase = 0;
+    this.swimPhase = 0;
+    this.lureMat.emissiveIntensity = 1.8;
+    this.lureHaloMat.opacity = 0.65;
+    this.lureHalo.scale.setScalar(0.85);
+    this.eyeMat.emissiveIntensity = 1.8;
     this.group.visible = true;
     this.group.quaternion.identity();
     this.model.rotation.set(0, 0, 0);
@@ -314,6 +346,8 @@ export class Predator {
         pos.addScaledVector(this.velocity, dt);
         this.model.rotation.x += dt * 2.2;
         this.model.rotation.z += dt * 1.1;
+        // Mata meredup saat mati, kontras dengan nyala penuh saat hunt.
+        this.eyeMat.emissiveIntensity *= Math.exp(-3 * dt);
         if (this.stateT > 1.6 || pos.y < 1) this.deactivate();
         return;
       }
@@ -332,20 +366,68 @@ export class Predator {
     }
 
     // Animasi: ekor, sirip, lure, rahang.
-    const flap = Math.sin(time * (this.state === "hunt" ? 7 : 4.5));
-    this.tailPivot.rotation.y = Math.sin(time * 3.4) * 0.4;
-    this.finL.rotation.x = flap * 0.45;
-    this.finR.rotation.x = -flap * 0.45;
+    // Delta waktu animasi: utamakan selisih `time` (jam visual yang sama
+    // dengan animasi lama), jatuh ke `dt` bila time tidak maju antar-call.
+    const timeDelta = time - this.animTime;
+    const animDt = timeDelta > 0 ? Math.min(timeDelta, 0.25) : Math.max(dt, 0);
+    this.animTime = time;
+
+    // Undulasi renang & kepakan sirip sayap: frekuensi dan amplitudo
+    // mengikuti besar kecepatan sendiri (bukan sekadar state) — makin
+    // cepat berenang, makin gesit wag badan/ekor dan flap siripnya.
+    // Undulasi badan adalah animasi dekoratif baru: diredam (x0,25)
+    // saat reduced-motion.
+    const speedFactor = THREE.MathUtils.clamp(spd / 4, 0.5, 1.25);
+    this.swimPhase += animDt * THREE.MathUtils.clamp(2.2 + spd * 1.1, 2.2, 9);
+    const swimWave = Math.sin(this.swimPhase);
+    this.model.rotation.y = swimWave * 0.12 * speedFactor * (reducedMotion ? 0.25 : 1);
+    this.tailPivot.rotation.y = swimWave * 0.4 * speedFactor;
+    const flapAmp = 0.45 * speedFactor;
+    this.finL.rotation.x = swimWave * flapAmp;
+    this.finR.rotation.x = -swimWave * flapAmp;
+
+    // Lure: ayunan batang seperti semula, plus denyut bola & halo yang
+    // berosilasi halus — lebih cepat dan lebih terang saat hunt dibanding
+    // enter/leave. Amplitudo denyut diredam saat reduced-motion.
     const lureAmp = reducedMotion ? 0.2 : 1;
     this.lurePivot.rotation.z = Math.sin(time * 2.1) * 0.28 * lureAmp;
     this.lurePivot.rotation.x = Math.cos(time * 1.7) * 0.18 * lureAmp;
+    const isHunt = this.state === "hunt";
+    this.lurePhase += animDt * (isHunt ? 7 : 2.6);
+    const lureWave = Math.sin(this.lurePhase);
+    const lurePulse = 0.5 + 0.5 * lureWave;
+    const lureGlow = reducedMotion ? 0.3 : 1;
+    this.lureMat.emissiveIntensity =
+      (isHunt ? 2.0 : 1.8) + lureWave * (isHunt ? 0.9 : 0.6) * lureGlow;
+    this.lureHaloMat.opacity = 0.65 * (0.8 + 0.4 * lurePulse * lureGlow);
+    this.lureHalo.scale.setScalar(0.85 * (0.92 + 0.16 * lurePulse * lureGlow));
+
+    // Mata menyala lebih terang saat hunt dibanding enter/leave
+    // (transisi halus supaya tidak melompat saat state berganti).
+    const eyeTarget = isHunt ? 3.2 : this.state === "leave" ? 1.1 : 1.8;
+    this.eyeMat.emissiveIntensity +=
+      (eyeTarget - this.eyeMat.emissiveIntensity) * (1 - Math.exp(-10 * animDt));
 
     if (this.snapT > 0) {
       this.snapT -= dt;
       this.jawPivot.rotation.z = -0.55 * Math.sin(Math.min(1, this.snapT / 0.6) * Math.PI);
     } else if (this.state === "hunt") {
-      // Rahang membuka-tutup pelan saat memburu.
-      const open = 0.18 + Math.sin(time * 2.6) * 0.14;
+      // Rahang menyambar berbasis jarak buruan ke mulut: di dalam <4 unit,
+      // rahang membuka lebih lebar dan membuka-tutup jauh lebih cepat
+      // (bukan hanya timer osilasi). Osilasi tetap diredam saat
+      // reduced-motion seperti semula; pelebaran dasarnya dipertahankan
+      // sebagai sinyal visual kedekatan buruan.
+      let proximity = 0;
+      if (this.targetPos) {
+        this.mouthPos(this.tmpV);
+        const mouthDist = this.tmpV.distanceTo(this.targetPos);
+        if (mouthDist < 4) proximity = 1 - mouthDist / 4;
+      }
+      this.jawPhase += animDt * (2.6 + proximity * 6);
+      const open =
+        0.18 +
+        proximity * 0.35 +
+        Math.sin(this.jawPhase) * 0.14 * (reducedMotion ? 0.3 : 1) * (1 + proximity * 0.8);
       this.jawPivot.rotation.z = -Math.max(0.04, open);
     } else {
       this.jawPivot.rotation.z *= Math.exp(-6 * dt);

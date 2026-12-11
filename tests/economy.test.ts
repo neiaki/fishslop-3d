@@ -4,6 +4,7 @@ import {
   clampToTank,
   coinTier,
   dropCooldown,
+  FISH_KINDS,
   fishCost,
   growthStage,
   levelBonus,
@@ -14,6 +15,7 @@ import {
   quotaAfterCollect,
   quotaForLevel,
   subSpeed,
+  UPGRADES,
   upgradeCost,
 } from "../src/game/types";
 
@@ -90,6 +92,45 @@ describe("progresi upgrade", () => {
   });
 });
 
+describe("tuning keseimbangan", () => {
+  test("nilai coin, kecepatan, dan interval coin per spesies", () => {
+    expect(FISH_KINDS.guppy.coinValue).toBe(5);
+    expect(FISH_KINDS.guppy.speed).toBe(2.1);
+    expect(FISH_KINDS.guppy.coinInterval).toBe(6);
+    expect(FISH_KINDS.tetra.coinValue).toBe(13);
+    expect(FISH_KINDS.tetra.speed).toBe(2.7);
+    expect(FISH_KINDS.tetra.coinInterval).toBe(4.5);
+    expect(FISH_KINDS.angel.coinValue).toBe(32);
+    expect(FISH_KINDS.angel.speed).toBe(1.8);
+    expect(FISH_KINDS.angel.coinInterval).toBe(7);
+  });
+
+  test("subSpeed eksak 7/10/12 dan teks upgrade engine selaras", () => {
+    expect(subSpeed(1)).toBe(7);
+    expect(subSpeed(2)).toBe(10);
+    expect(subSpeed(3)).toBe(12);
+    expect(subSpeed(99)).toBe(12);
+    const engine = UPGRADES.find((u) => u.id === "engine");
+    expect(engine?.describe(1)).toContain("+43%");
+    expect(engine?.describe(2)).toContain("+71%");
+  });
+
+  test("dropCooldown eksak per level Food Dropper", () => {
+    expect(dropCooldown(1)).toBe(0.42);
+    expect(dropCooldown(2)).toBe(0.28);
+    expect(dropCooldown(3)).toBe(0.24);
+  });
+
+  test("predator level awal lebih awal, lantai & eskalasi akhir tetap", () => {
+    expect(predatorInterval(1, 0)).toBe(33.5);
+    expect(predatorInterval(2, 0)).toBe(31);
+    expect(predatorInterval(12, 0)).toBe(14);
+    expect(predatorInterval(13, 0)).toBe(13.75);
+    expect(predatorInterval(36, 0)).toBe(8);
+    expect(predatorInterval(99, 0)).toBe(8);
+  });
+});
+
 describe("helper murni tambahan", () => {
   test("pelletBites naik di Food Lv3", () => {
     expect(pelletBites(1)).toBe(1);
@@ -101,8 +142,8 @@ describe("helper murni tambahan", () => {
     expect(dropCooldown(1)).toBeGreaterThan(dropCooldown(2));
     expect(dropCooldown(2)).toBeGreaterThan(dropCooldown(3));
     expect(coinTier(5)).toBe(0);
-    expect(coinTier(12)).toBe(1);
-    expect(coinTier(30)).toBe(2);
+    expect(coinTier(13)).toBe(1);
+    expect(coinTier(32)).toBe(2);
   });
 
   test("upgradeCost null saat MAX dan benar per level", () => {
