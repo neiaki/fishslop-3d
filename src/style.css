@@ -315,6 +315,15 @@ body {
   /* Scrollbar tipis agar daftar panjang tidak mendominasi panel kecil. */
   scrollbar-width: thin;
   scrollbar-color: rgba(34, 211, 238, 0.55) rgba(2, 12, 20, 0.35);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+/* Shop menyala emas lembut bila ada kartu yang bisa dibeli (Hud.update
+   men-toggle .has-affordable); hanya border/glow, geometri panel tetap. */
+.shop.has-affordable {
+  border-color: rgba(251, 191, 36, 0.55);
+  border-top-color: rgba(253, 230, 138, 0.7);
+  box-shadow: var(--panel-shadow), 0 0 18px rgba(251, 191, 36, 0.22);
 }
 
 .shop::-webkit-scrollbar {
@@ -368,9 +377,15 @@ body {
   border: 1px solid rgba(103, 232, 249, 0.25);
   border-top-color: rgba(186, 230, 253, 0.3);
   color: #e0f2fe;
-  border-radius: 12px;
+  border-radius: 14px;
   padding: 8px 10px;
   margin-bottom: 6px;
+  /* Highlight tepi atas seperti panel kaca; aturan data-tier/affordable di
+     bawah menimpa box-shadow ini bila berlaku. Transisi dimatikan global
+     oleh blok prefers-reduced-motion yang ada. */
+  box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.14);
+  transition: transform 0.16s ease, border-color 0.16s ease,
+    background-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .shop-item:last-child {
@@ -380,6 +395,7 @@ body {
 .shop-item:hover:not(:disabled) {
   border-color: var(--cyan);
   background: rgba(14, 90, 116, 0.75);
+  transform: translateY(-1px);
 }
 
 .shop-item:disabled {
@@ -400,8 +416,31 @@ body {
 }
 
 .shop-item .name {
+  /* Baris nama: kbd angka + ikon SVG + teks nama (+ badge owned) sebaris;
+     ikon tidak mengubah teks nama, jadi ref .name di Hud.ts tetap utuh. */
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
   font-weight: 700;
   font-size: 14px;
+}
+
+/* Ikon inline kartu shop (Hud.ts): currentColor, warna per tier di bawah. */
+.shop-item-icon,
+.upgrade-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.upgrade-icon {
+  color: #7dd3fc;
+}
+
+/* Petir Wadsworth di grup Partner berwarna emas seperti petirnya. */
+#shopPet .upgrade-icon {
+  color: var(--gold);
 }
 
 .shop-item .desc {
@@ -472,6 +511,19 @@ body {
 
 .shop-item[data-tier="angel"] {
   box-shadow: inset 3px 0 0 #fbbf24;
+}
+
+/* Ikon ikan mengikuti warna aksen tier yang sama dengan batang kiri. */
+.shop-item[data-tier="guppy"] .shop-item-icon {
+  color: #94a3b8;
+}
+
+.shop-item[data-tier="tetra"] .shop-item-icon {
+  color: #a78bfa;
+}
+
+.shop-item[data-tier="angel"] .shop-item-icon {
+  color: var(--gold);
 }
 
 /* Item yang bisa dibeli (coin cukup) — glow tepi emas lembut dari Hud.ts,
@@ -662,11 +714,14 @@ body.locked .crosshair {
   max-width: 560px;
   width: 100%;
   text-align: center;
-  background: rgba(3, 24, 36, 0.82);
+  background: linear-gradient(180deg, rgba(6, 36, 52, 0.86), rgba(3, 24, 36, 0.82));
   border: 1px solid var(--panel-border);
+  border-top-color: rgba(186, 230, 253, 0.45);
   border-radius: 24px;
   padding: 28px 28px 22px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.18), 0 24px 60px rgba(0, 0, 0, 0.5),
+    0 0 40px rgba(34, 211, 238, 0.12);
+  backdrop-filter: blur(12px) saturate(1.2);
   max-height: 92dvh;
   overflow-y: auto;
   user-select: text;
@@ -899,11 +954,17 @@ body.locked .crosshair {
   margin: 0 0 6px;
   font-size: clamp(38px, 8vw, 58px);
   letter-spacing: -0.02em;
-  color: #f0f9ff;
+  /* Teks gradient biru ke emas; titik akhir tetap emas solid di bawah. */
+  background: linear-gradient(92deg, #7dd3fc 0%, var(--cyan) 45%, var(--gold) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
 }
 
 #overlay h1 .dot {
   color: var(--gold);
+  -webkit-text-fill-color: var(--gold);
 }
 
 #overlay .tagline {
@@ -1061,10 +1122,19 @@ button:focus-visible {
   color: #e0f2fe;
   font-family: inherit;
   box-shadow: var(--panel-shadow);
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .bonus-card:hover {
   border-color: var(--gold);
+  transform: translateY(-2px);
+}
+
+/* Border emas saat fokus keyboard; outline global button:focus-visible
+   di atas tetap berlaku (tidak ditimpa di sini). */
+.bonus-card:focus-visible {
+  border-color: var(--gold);
+  transform: translateY(-2px);
 }
 
 .bonus-card-name {
@@ -1113,6 +1183,33 @@ button:focus-visible {
   cursor: not-allowed;
 }
 
+/* Vignette sinematik: tepi layar sedikit digelapkan agar pusat perhatian
+   (sub & ikan) menonjol — pola screen-space permainan bawah air bawah air
+   modern. Pointer-events none; disembunyikan di mode foto. */
+.vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 58%, rgba(2, 10, 18, 0.34) 100%);
+}
+
+/* Angka currency & statistik selebar tetap (tabular) agar saldo tidak
+   bergeser-geser saat berubah — pelajaran keterbacaan dari redesain UI
+   Insaniquarium (angka khusus currency). */
+.stat .value,
+.shop-item .cost {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Depth meter hanya di layar lebar: di bawah 1400px topbar + tombol aksi
+   kanan sudah penuh — pill kedalaman tambahan akan menabrak Ultrabait
+   (terbukti di screenshot 1280px), jadi disembunyikan di rentang itu. */
+@media (max-width: 1400px) {
+  .stat.depth {
+    display: none;
+  }
+}
+
 /* Mode foto: sembunyikan chrome HUD agar tangki bersih untuk screenshot —
    KECUALI tombol Foto sendiri sebagai jalan keluar (terutama di sentuh,
    di mana tombol H tidak ada): tanpa ini mode foto adalah jebakan UI. */
@@ -1121,7 +1218,8 @@ button:focus-visible {
 #hud.photo-mode .touch-controls,
 #hud.photo-mode .crosshair,
 #hud.photo-mode .egg-dir,
-#hud.photo-mode .banner {
+#hud.photo-mode .banner,
+#hud.photo-mode .vignette {
   display: none !important;
 }
 
@@ -1156,6 +1254,16 @@ button:focus-visible {
   gap: 6px;
   font-size: 13px;
   line-height: 1.45;
+}
+
+/* Di layar lega prestasi tampil dua kolom; di bawahnya tetap satu kolom
+   dari aturan dasar #achievementsList di atas. */
+@media (min-width: 640px) {
+  #achievementsList {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 14px;
+  }
 }
 
 #achievementsList li.locked {

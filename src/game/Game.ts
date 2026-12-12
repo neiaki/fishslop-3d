@@ -217,7 +217,7 @@ export class Game {
     counts: this.hudCounts, foodFrac: 1, foodLevel: 1, engineLevel: 1,
     laserLevel: 0, eggReady: false, muted: false, eggDirDeg: null,
     wadsworthOwned: false, wadsworthCost: WADSWORTH_COST,
-    fragments: 0, ultrabait: 0, prestigeReady: false, prestigeArmed: false, favoriteOn: false,
+    fragments: 0, ultrabait: 0, prestigeReady: false, prestigeArmed: false, favoriteOn: false, depthM: 0,
   };
   private hasLockedOnce = false;
   /** Percobaan lock pertama yang gagal pun harus pause (overlay retry terlihat). */
@@ -2045,6 +2045,7 @@ export class Game {
     s.prestigeReady = this.level >= 50;
     s.prestigeArmed = this.level >= 50 && this.time - this.prestigeArmedAt <= 5;
     s.favoriteOn = this.favoriteFish !== null;
+    s.depthM = Math.max(0, Math.round(TANK.height - this.sub.position.y));
     s.eggDirDeg = this.computeEggDirDeg();
     this.hud.update(s);
   }

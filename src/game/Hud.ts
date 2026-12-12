@@ -49,6 +49,8 @@ export interface HudState {
   prestigeReady: boolean;
   prestigeArmed: boolean;
   favoriteOn: boolean;
+  /** Kedalaman sub dalam meter dari permukaan (dibulatkan Game). */
+  depthM: number;
 }
 
 interface BannerItem {
@@ -58,6 +60,29 @@ interface BannerItem {
   durMs: number;
   priority: number;
 }
+
+/** Ikon SVG inline kartu shop: siluet prosedural per jenis, warna dari CSS
+ *  (data-tier untuk ikan, cyan di CSS untuk upgrade). Tanpa aset eksternal. */
+const FISH_ICONS: Record<FishKindId, string> = {
+  // Guppy: badan lonjong dengan ekor kipas lebar di kiri.
+  guppy: `<svg class="shop-item-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7.2 8.2 2.6 5.2v13.6l4.6-3c-.5-1.2-.7-2.5-.7-3.8s.2-2.6.7-3.8Z" fill="currentColor"/><path d="M8.4 6.2c2.9-1.3 6.1-1 8.8.7 1.8 1.1 3.3 2.8 4.5 5.1-1.2 2.3-2.7 4-4.5 5.1-2.7 1.7-5.9 2-8.8.7-2.2-1.2-3.6-3.3-3.6-5.8s1.4-4.6 3.6-5.8Z" fill="currentColor"/><circle cx="17.7" cy="10.8" r="1.15" fill="#062a3a"/></svg>`,
+  // Tetra: badan ramping dengan ekor garpu bercelah di tengah.
+  tetra: `<svg class="shop-item-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 9.3 2.4 6.4v4.3h2.8v2.6H2.4v4.3L7 14.7c-.4-.9-.6-1.8-.6-2.7s.2-1.8.6-2.7Z" fill="currentColor"/><path d="M8.6 8.6c2.7-1.1 5.8-.9 8.5.6 1.6.9 3 1.9 4.1 2.8-1.1.9-2.5 1.9-4.1 2.8-2.7 1.5-5.8 1.7-8.5.6-1.5-.8-2.4-2-2.4-3.4s.9-2.6 2.4-3.4Z" fill="currentColor"/><circle cx="17.9" cy="11" r="1" fill="#062a3a"/></svg>`,
+  // Angel: badan cakram tinggi dengan veil panjang menjuntai ke bawah.
+  angel: `<svg class="shop-item-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6.4 14.2 3.7 21h2.5l1.6-4.8c-.6-.6-1.1-1.3-1.4-2ZM9.3 17.6l-1.8 3.6h2.3l1.2-2.8c-.6-.2-1.2-.5-1.7-.8Z" fill="currentColor" opacity=".72"/><path d="M12 2.7c3.1 0 5.7 2 7 4.9.8 1.4 1.2 2.9 1.2 4.4s-.4 3-1.2 4.4c-1.3 2.9-3.9 4.9-7 4.9-2.5 0-4.7-1.2-6.1-3.2-.7-1.1-1.2-2.4-1.5-3.8-.2-.8-.2-1.6 0-2.6.3-1.4.8-2.7 1.5-3.8C7.3 3.9 9.5 2.7 12 2.7Z" fill="currentColor"/><circle cx="16.1" cy="10.4" r="1.1" fill="#062a3a"/></svg>`,
+};
+
+/** Petir dipakai kartu Engine dan pet Wadsworth. */
+const LIGHTNING_ICON = `<svg class="upgrade-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13.2 2.4 4.6 13.8h6L9.2 21.6l8.6-11.4h-6Z" fill="currentColor"/></svg>`;
+
+/** Ikon kecil upgrade di baris nama; warna diatur CSS (.upgrade-icon). */
+const UPGRADE_ICONS: Record<UpgradeDef["id"], string> = {
+  // Food: tetesan pellet.
+  food: `<svg class="upgrade-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.8c3.1 4.3 6.2 7.9 6.2 11.4a6.2 6.2 0 1 1-12.4 0C5.8 10.7 8.9 7.1 12 2.8Z" fill="currentColor"/><circle cx="10" cy="14.9" r="1.4" fill="#062a3a" opacity=".55"/></svg>`,
+  engine: LIGHTNING_ICON,
+  // Laser: crosshair/target.
+  laser: `<svg class="upgrade-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="6.5"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/></g><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg>`,
+};
 
 /** HUD DOM murni: topbar statistik, shop, banner, kontrol sentuh. */
 export class Hud {
@@ -72,6 +97,7 @@ export class Hud {
   private fragEl: HTMLElement;
   private foodFillEl: HTMLElement;
   private foodStatEl: HTMLElement;
+  private depthEl: HTMLElement;
   private eggBtn: HTMLButtonElement;
   private ultraBtn: HTMLButtonElement;
   private ultraLabelEl: HTMLElement;
@@ -80,6 +106,7 @@ export class Hud {
   private prestigeBtn: HTMLButtonElement;
   private bonusOverlayEl: HTMLElement;
   private bonusCardsEl: HTMLElement;
+  private shopEl: HTMLElement;
   private rootEl: HTMLElement;
   private cb: HudCallbacks;
   private muteBtn: HTMLButtonElement;
@@ -119,6 +146,7 @@ export class Hud {
   private lastPrestigeArmed = false;
   private lastFavoriteOn = false;
   private lastFoodPct = -1;
+  private lastDepth = -1;
   private lastShopKey = "";
   /** Elemen terfokus sebelum modal bonus; fokus dikembalikan setelah memilih. */
   private bonusReturnFocus: HTMLElement | null = null;
@@ -129,6 +157,7 @@ export class Hud {
     this.cb = cb;
     root.innerHTML = `
       <div class="crosshair"></div>
+      <div class="vignette" aria-hidden="true"></div>
       <div class="topbar">
         <div class="stat coins" id="statCoins">
           <span class="coin-icon"></span>
@@ -140,6 +169,7 @@ export class Hud {
         </div>
         <div class="stat"><span class="label">Ikan</span><span class="value" id="fishVal">0</span></div>
         <div class="stat"><span class="label">Pecahan</span><span class="value" id="fragVal">◆ 0/3</span></div>
+        <div class="stat depth"><span class="label">Kedalaman</span><span class="value" id="depthVal">0m</span></div>
         <div class="stat foodcd">
           <span class="label">Makanan</span>
           <div class="foodcd-bar" id="foodBar" role="progressbar" aria-label="Kesiapan makanan" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div class="foodcd-fill" id="foodFill"></div></div>
@@ -196,6 +226,7 @@ export class Hud {
     this.fragEl = $("#fragVal");
     this.foodFillEl = $("#foodFill");
     this.foodStatEl = $(".stat.foodcd");
+    this.depthEl = $("#depthVal");
     this.eggBtn = $("#eggBtn") as HTMLButtonElement;
     this.ultraBtn = $("#ultraBtn") as HTMLButtonElement;
     this.ultraLabelEl = $("#ultraBtn .ultra-label");
@@ -204,6 +235,7 @@ export class Hud {
     this.prestigeBtn = $("#prestigeBtn") as HTMLButtonElement;
     this.bonusOverlayEl = $("#bonusOverlay");
     this.bonusCardsEl = $("#bonusCards");
+    this.shopEl = $("#shop");
     this.muteBtn = $("#muteBtn") as HTMLButtonElement;
     this.bannerEl = $("#banner");
     this.bannerMainEl = $("#banner .main");
@@ -260,7 +292,7 @@ export class Hud {
       // data-tier memberi aksen rarity per jenis ikan lewat CSS (batang kiri kartu).
       btn.dataset.tier = kind;
       btn.innerHTML = `
-        <span class="name"><kbd>${SHOP_ORDER.indexOf(kind) + 1}</kbd> ${def.name} <span class="owned"></span></span>
+        <span class="name"><kbd>${SHOP_ORDER.indexOf(kind) + 1}</kbd> ${FISH_ICONS[kind]} ${def.name} <span class="owned"></span></span>
         <span class="desc">${def.blurb}</span>
         <span class="cost"></span>
         <span class="need" aria-hidden="true"></span>`;
@@ -281,7 +313,7 @@ export class Hud {
       btn.type = "button";
       btn.className = "shop-item";
       btn.innerHTML = `
-        <span class="name"><kbd>${SHOP_ORDER.indexOf(def.id) + 1}</kbd> ${def.name}</span>
+        <span class="name"><kbd>${SHOP_ORDER.indexOf(def.id) + 1}</kbd> ${UPGRADE_ICONS[def.id]} ${def.name}</span>
         <span class="desc"></span>
         <span class="cost"></span>
         <span class="need" aria-hidden="true"></span>`;
@@ -302,7 +334,7 @@ export class Hud {
     petBtn.type = "button";
     petBtn.className = "shop-item";
     petBtn.innerHTML = `
-        <span class="name"><kbd>7</kbd> Wadsworth</span>
+        <span class="name"><kbd>7</kbd> ${LIGHTNING_ICON} Wadsworth</span>
         <span class="desc">Kuda laut petir menyambar predator otomatis</span>
         <span class="cost"></span>
         <span class="need" aria-hidden="true"></span>`;
@@ -540,6 +572,10 @@ export class Hud {
         this.fishEl.classList.add("pop");
       }
     }
+    if (s.depthM !== this.lastDepth) {
+      this.lastDepth = s.depthM;
+      this.depthEl.textContent = `${s.depthM}m`;
+    }
     const foodPct = Math.round(Math.min(1, Math.max(0, s.foodFrac)) * 100);
     if (foodPct !== this.lastFoodPct) {
       this.lastFoodPct = foodPct;
@@ -597,6 +633,8 @@ export class Hud {
     const shopKey = `${s.coins}|${s.counts.guppy},${s.counts.tetra},${s.counts.angel}|${s.foodLevel},${s.engineLevel},${s.laserLevel}|${s.wadsworthOwned ? 1 : 0}`;
     if (shopKey === this.lastShopKey) return;
     this.lastShopKey = shopKey;
+    // Panel shop menyala emas lembut bila ada yang bisa dibeli sekarang.
+    let anyAffordable = false;
     for (const kind of Object.keys(FISH_KINDS) as FishKindId[]) {
       const entry = this.fishBtns.get(kind);
       if (!entry) continue;
@@ -606,6 +644,7 @@ export class Hud {
       entry.btn.disabled = s.coins < cost;
       // Ikan tidak punya status MAX (harga selalu angka), jadi cukup cek coin.
       entry.btn.classList.toggle("affordable", s.coins >= cost);
+      if (s.coins >= cost) anyAffordable = true;
       // Alasan tak mampu tampil eksplisit, bukan hanya tombol yang nonaktif.
       const shortfall = cost - s.coins;
       entry.need.textContent = shortfall > 0 ? `Kurang ${shortfall}` : "";
@@ -639,6 +678,7 @@ export class Hud {
         entry.btn.disabled = s.coins < cost;
         entry.btn.classList.remove("maxed");
         entry.btn.classList.toggle("affordable", s.coins >= cost);
+        if (s.coins >= cost) anyAffordable = true;
         const shortfall = cost - s.coins;
         entry.need.textContent = shortfall > 0 ? `Kurang ${shortfall}` : "";
         if (shortfall > 0) {
@@ -664,6 +704,7 @@ export class Hud {
         this.petCostEl.textContent = `${s.wadsworthCost} coin`;
         this.petBtn.disabled = s.coins < s.wadsworthCost;
         this.petBtn.classList.toggle("affordable", s.coins >= s.wadsworthCost);
+        if (s.coins >= s.wadsworthCost) anyAffordable = true;
         const shortfall = s.wadsworthCost - s.coins;
         if (this.petNeedEl) this.petNeedEl.textContent = shortfall > 0 ? `Kurang ${shortfall}` : "";
         if (shortfall > 0) {
@@ -676,5 +717,6 @@ export class Hud {
         }
       }
     }
+    this.shopEl.classList.toggle("has-affordable", anyAffordable);
   }
 }

@@ -18,6 +18,19 @@ interface Bubble {
   fromChest: boolean;
 }
 
+/** Satu patch caustics di pasir: material sendiri agar opacity bisa berdenyut per patch. */
+interface CausticPatch {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  baseX: number;
+  baseZ: number;
+  baseOpacity: number;
+  phase: number;
+  tempo: number;
+  /** Amplitudo geser x dalam unit tangki (≤1,2); geser z memakai 0,6×-nya. */
+  amplitude: number;
+}
+
 interface TankTheme {
   background: number;
   sunColor: number;
@@ -97,6 +110,14 @@ export class World {
   private coralMats: Array<{ mat: THREE.MeshStandardMaterial; base: THREE.Color }> = [];
   /** Lampu gua: disimpan agar setTheme() bisa menurunkannya khusus tema gelap. */
   private caveLight: THREE.PointLight;
+  /** Patch caustics lantai: dianimasikan di update() (geser pelan + denyut opacity). */
+  private caustics: CausticPatch[] = [];
+  /** Marine snow: posisi/kecepatan/fase partikel (objek Points-nya lokal;
+   *  animasi hanya butuh array posisinya lewat snowPositionAttr). */
+  private snowPositions: Float32Array;
+  private snowVelocities: Float32Array;
+  private snowPhases: Float32Array;
+  private snowPositionAttr: THREE.BufferAttribute;
 
   constructor(scene: THREE.Scene) {
     const rand = mulberry32(20260904);
@@ -939,6 +960,148 @@ export class World {
     }
     scene.add(this.bubbleMesh);
 
+    // --- Siluet dinding belakang -------------------------------------------
+    // 8 slab batu pipih besar menempel di dinding belakang sebagai latar
+    // kedalaman yang diselimuti fog: TANPA collider (ikan/sub tetap bebas
+    // berenang di depannya) dan tanpa castShadow (tidak menaungi dekorasi),
+    // hanya receiveShadow — digabung jadi 1 mesh. Tabel posisi tetap dan
+    // tidak memakai rand() utama: urutan konsumsi rand() untuk dekorasi,
+    // plankton, dan gelembung di atas tidak boleh bergeser.
+    const silhouetteSpecs = [
+      // x, y, skala x/y/z, rotasi-Z (rad): pipih ke dinding (skala z kecil,
+      // rotasi hanya di bidang dinding) supaya slab tidak menembus kaca
+      // belakang. Pusat y dirancang agar bagian bawah slab terkubur pasir
+      // dan puncaknya membentuk garis punggung yang tidak rata.
+      [-28.5, 5.0, 8.0, 5.8, 0.65, 0.1],
+      [-20.5, 6.6, 9.5, 7.0, 0.7, -0.12],
+      [-12.0, 4.4, 8.2, 5.2, 0.6, 0.06],
+      [-3.5, 7.2, 10.0, 7.6, 0.7, -0.15],
+      [5.0, 5.2, 8.5, 6.0, 0.65, 0.12],
+      [13.5, 6.4, 9.5, 6.8, 0.7, -0.08],
+      [22.0, 4.6, 8.2, 5.4, 0.6, 0.14],
+      [29.0, 6.0, 8.0, 6.4, 0.65, -0.1],
+    ] as const;
+    const silhouetteGeos: THREE.BufferGeometry[] = [];
+    for (const [posX, posY, scaleX, scaleY, scaleZ, rotZ] of silhouetteSpecs) {
+      const geo = new THREE.IcosahedronGeometry(1, 1);
+      geo.applyMatrix4(
+        new THREE.Matrix4().compose(
+          new THREE.Vector3(posX, posY, -TANK.halfZ + 0.6),
+          new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, rotZ)),
+          new THREE.Vector3(scaleX, scaleY, scaleZ),
+        ),
+      );
+      silhouetteGeos.push(geo);
+    }
+    const silhouetteMerged = mergeGeometries(silhouetteGeos);
+    silhouetteGeos.forEach((g) => g.dispose());
+    if (silhouetteMerged) {
+      const silhouette = new THREE.Mesh(
+        silhouetteMerged,
+        new THREE.MeshStandardMaterial({
+          color: 0x0b3548,
+          roughness: 1,
+          metalness: 0,
+          flatShading: true,
+        }),
+      );
+      silhouette.castShadow = false;
+      silhouette.receiveShadow = true;
+      scene.add(silhouette);
+    }
+
+    // --- Caustics di pasir ---------------------------------------------------
+    // Patch lingkaran aditif hangat di atas pasir bergelombang (±0,58
+    // maksimum): y 0,7 plus depthWrite false + renderOrder 1 menghindari
+    // z-fighting dengan lantai. Zona gua (x > caveCenterX-9, |z-2| < 6,5)
+    // dihindari termasuk gesernya — patch terdekat di x 20 ber-z -11.
+    const causticSpecs = [
+      // x, z, radius, opacity dasar, fase, tempo, amplitudo geser (unit)
+      [-26, -9, 3.4, 0.07, 0, 0.22, 1.1],
+      [-14, 7, 2.3, 0.085, 1.7, 0.31, 0.8],
+      [-3, -13, 3.5, 0.06, 3.4, 0.18, 1.2],
+      [9, 9, 2.6, 0.08, 5.0, 0.27, 0.9],
+      [20, -11, 3.0, 0.065, 2.6, 0.24, 1.0],
+    ] as const;
+    // Tekstur gradien radial dipakai bersama: tepi patch memudar lembut
+    // (bukan cakram bertepi keras) — sama seperti halo sprite lain di file ini.
+    const causticTex = radialSpriteTexture();
+    for (const [baseX, baseZ, radius, baseOpacity, phase, tempo, amplitude] of causticSpecs) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffe9b3,
+        map: causticTex,
+        transparent: true,
+        opacity: baseOpacity,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(new THREE.CircleGeometry(radius, 24), mat);
+      mesh.position.set(baseX, 0.7, baseZ);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.renderOrder = 1;
+      scene.add(mesh);
+      this.caustics.push({ mesh, mat, baseX, baseZ, baseOpacity, phase, tempo, amplitude });
+    }
+
+    // --- Marine snow & kilau permukaan dari bawah --------------------------
+    // DITAMBAHKAN PALING AKHIR konstruktor: semua rand() di atas (dekorasi,
+    // plankton, gelembung) sudah terpakai, jadi urutan acak lama tidak
+    // bergeser. Satu tekstur radial dipakai bersama kedua efek ini.
+    const glowTex = radialSpriteTexture();
+
+    // Permukaan air dilihat dari bawah: bidang penuh tangki tepat di bawah
+    // permukaan bergelombang lama, gradien radialnya memudar ke tepi.
+    // Tanpa collider/shadow — murni kilau aditif.
+    const surfaceGlow = new THREE.Mesh(
+      new THREE.PlaneGeometry(TANK.halfX * 2, TANK.halfZ * 2),
+      new THREE.MeshBasicMaterial({
+        map: glowTex,
+        color: 0x9fd8ef,
+        transparent: true,
+        opacity: 0.16,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    surfaceGlow.rotation.x = Math.PI / 2;
+    surfaceGlow.position.y = TANK.height - 0.25;
+    surfaceGlow.renderOrder = 1;
+    scene.add(surfaceGlow);
+
+    // Marine snow: partikel melayang yang tenggelam pelan; kedalaman terasa
+    // dari geraknya terhadap kamera, bukan dari ukurannya.
+    const snowCount = 420;
+    this.snowPositions = new Float32Array(snowCount * 3);
+    this.snowVelocities = new Float32Array(snowCount);
+    this.snowPhases = new Float32Array(snowCount);
+    for (let i = 0; i < snowCount; i++) {
+      this.snowPositions[i * 3] = (rand() - 0.5) * TANK.halfX * 2;
+      this.snowPositions[i * 3 + 1] = rand() * TANK.height;
+      this.snowPositions[i * 3 + 2] = (rand() - 0.5) * TANK.halfZ * 2;
+      this.snowVelocities[i] = 0.18 + rand() * 0.3;
+      this.snowPhases[i] = rand() * Math.PI * 2;
+    }
+    const snowGeo = new THREE.BufferGeometry();
+    this.snowPositionAttr = new THREE.BufferAttribute(this.snowPositions, 3);
+    snowGeo.setAttribute("position", this.snowPositionAttr);
+    const snow = new THREE.Points(
+      snowGeo,
+      new THREE.PointsMaterial({
+        size: 0.14,
+        map: glowTex,
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        color: 0xd6f3ff,
+        sizeAttenuation: true,
+      }),
+    );
+    // Posisi berubah tiap frame; bounding sphere statis akan salah cull.
+    snow.frustumCulled = false;
+    scene.add(snow);
+
     // Tema default episode pertama — nilai awal lampu di atas sama dengan
     // TANK_THEMES[0]; panggilan ini memastikan keduanya tidak pernah meleset.
     this.setTheme(0);
@@ -1061,6 +1224,24 @@ export class World {
       // Fase sendiri per ray; reducedMotion = konstan (tanpa denyut sama sekali).
       ray.mat.opacity = reducedMotion ? 0.09 : 0.085 + Math.sin(t * 0.5 + ray.phase) * 0.025;
     }
+    // Caustics: geser pelan mengikuti sin(t·tempo+phase) + denyut opacity
+    // ±30% dari basisnya; reducedMotion = diam di posisi & opacity dasar
+    // (patch tetap terlihat, hanya tanpa gerak/denyut sama sekali).
+    for (const patch of this.caustics) {
+      if (reducedMotion) {
+        patch.mesh.position.x = patch.baseX;
+        patch.mesh.position.z = patch.baseZ;
+        patch.mat.opacity = patch.baseOpacity;
+      } else {
+        patch.mesh.position.x =
+          patch.baseX + Math.sin(t * patch.tempo + patch.phase) * patch.amplitude;
+        patch.mesh.position.z =
+          patch.baseZ +
+          Math.cos(t * patch.tempo * 0.83 + patch.phase * 1.7) * patch.amplitude * 0.6;
+        patch.mat.opacity =
+          patch.baseOpacity * (1 + Math.sin(t * patch.tempo * 1.4 + patch.phase) * 0.3);
+      }
+    }
     this.surfaceMat.opacity = reducedMotion ? 0.2 : 0.19 + Math.sin(t * 0.8) * 0.04;
     if (!reducedMotion) {
       // Gelombang permukaan air.
@@ -1071,6 +1252,27 @@ export class World {
         sp.setZ(i, Math.sin(bx * 1.2 + t * 1.6) * 0.07 + Math.cos(by * 1.5 + t * 1.2) * 0.07);
       }
       sp.needsUpdate = true;
+      // Marine snow: turun pelan + drift-x sin; reset ke atas memakai hash
+      // pecahan dari fase tersimpan (digeser sudut-emas tiap reset) supaya
+      // deterministik tanpa Math.random per frame. Blok ini di dalam gate
+      // !reducedMotion, jadi reducedMotion = partikel diam total.
+      const snowPos = this.snowPositions;
+      for (let i = 0; i < this.snowPhases.length; i++) {
+        const idx = i * 3;
+        snowPos[idx + 1] -= this.snowVelocities[i] * dt;
+        snowPos[idx] += Math.sin(t * 0.45 + this.snowPhases[i]) * dt * 0.12;
+        if (snowPos[idx + 1] < 0.3) {
+          snowPos[idx + 1] = TANK.height - 0.5;
+          this.snowPhases[i] += 2.39996322972865332;
+          const hashX = Math.sin(this.snowPhases[i] * 12.9898) * 43758.5453;
+          const hashZ = Math.sin(this.snowPhases[i] * 78.233) * 12543.6108;
+          snowPos[idx] = (hashX - Math.floor(hashX) - 0.5) * TANK.halfX * 2;
+          snowPos[idx + 2] = (hashZ - Math.floor(hashZ) - 0.5) * TANK.halfZ * 2;
+        }
+        // Drift sin tidak boleh mendorong partikel menembus kaca tangki.
+        snowPos[idx] = THREE.MathUtils.clamp(snowPos[idx], -TANK.halfX + 0.3, TANK.halfX - 0.3);
+      }
+      this.snowPositionAttr.needsUpdate = true;
       this.plankton.rotation.y = t * 0.006;
     }
   }

@@ -47,6 +47,9 @@ const X_AXIS = new THREE.Vector3(1, 0, 0);
 const pecFinGeo = new THREE.ConeGeometry(0.2, 0.42, 4);
 const mouthGeo = new THREE.SphereGeometry(0.5, 10, 8);
 const stripeGeo = new THREE.SphereGeometry(0.5, 12, 10);
+// Geometri bintik guppy dibagi semua instance (jangan dispose per ikan);
+// bentuk pipihnya dibuat lewat scale mesh, bukan geometri baru per bintik.
+const guppySpotGeo = new THREE.SphereGeometry(0.5, 10, 8);
 const eyeGeo = new THREE.SphereGeometry(0.09, 10, 8);
 const eyeMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.25 });
 const highlightGeo = new THREE.SphereGeometry(0.032, 8, 6);
@@ -176,6 +179,8 @@ export class Fish {
   /** Material aksen per jenis (stripe tetra / veil angel) untuk varian rainbow. */
   private accentMat: THREE.MeshStandardMaterial | null = null;
   private tailStripeMat: THREE.MeshStandardMaterial | null = null;
+  /** Material bintik guppy disimpan agar ikut recolor mutan (emas/rainbow). */
+  private spotMat: THREE.MeshStandardMaterial | null = null;
   /** Material/geometri per-instance lain (belly, tail, stripe, veil) untuk dispose. */
   private extraMats: THREE.Material[] = [];
   private extraGeos: THREE.BufferGeometry[] = [];
@@ -320,6 +325,35 @@ export class Fish {
     mouth.position.set(len * 0.5, -hgt * 0.05, 0);
     this.mouth = mouth;
     this.model.add(mouth);
+
+    // Bintik guppy: 3 bintik per sisi supaya pola flank terlihat dari kedua
+    // arah kamera. Sphere pipih (scale z kecil) ditanam sedikit di permukaan
+    // lathe — z makin sempit ke belakang mengikuti profil badan yang
+    // menyempit ke peduncle, supaya bintik tidak melayang di luar siluet.
+    // Khusus guppy: stripe tetra & veil angel tidak boleh tertimpa pola ini.
+    if (kindId === "guppy") {
+      this.spotMat = new THREE.MeshStandardMaterial({
+        // Lebih gelap dari fishColor agar kontras di flank tanpa jadi hitam pekat.
+        color: new THREE.Color(fishColor).multiplyScalar(0.55),
+        roughness: 0.6,
+      });
+      this.extraMats.push(this.spotMat);
+      const spotMat = this.spotMat;
+      const spots: Array<[number, number, number]> = [
+        [-0.24, 0.05, 0.33],
+        [-0.02, -0.03, 0.44],
+        [0.18, 0.02, 0.44],
+      ];
+      for (const side of [-1, 1]) {
+        for (const [sx, sy, sz] of spots) {
+          const spot = new THREE.Mesh(guppySpotGeo, spotMat);
+          spot.scale.set(0.2, 0.15, 0.05);
+          spot.position.set(len * sx, hgt * sy, side * wid * sz);
+          spot.castShadow = false;
+          this.model.add(spot);
+        }
+      }
+    }
 
     // Garis neon khas Neon Tetra.
     if (kindId === "tetra") {
@@ -512,15 +546,42 @@ export class Fish {
     this.model.rotation.y =
       Math.sin(time * wagFreq + this.phase) * 0.09 * wagScale +
       this.turnBend * 0.28 * wagScale;
+    // Body roll lembut: banking masuk belokan pada model child saja, supaya
+    // quaternion heading group (dirVec) & posisi kepala untuk makan tetap akurat.
+    // turnBend sudah di-lerp halus di atas, jadi tidak perlu lerp kedua.
+    // Tandanya negatif: turnBend positif = belok ke -Z, punggung (+Y) harus
+    // miring ke -Z, sedangkan rotasi-X positif memiringkan +Y ke +Z.
+    this.model.rotation.x = -this.turnBend * 0.12 * wagScale;
     if (this.veilBottom && this.veilTop) {
       this.veilBottom.rotation.y = Math.sin(time * wagFreq + this.phase + 0.7) * 0.35 * wagScale;
       this.veilTop.rotation.y = -Math.sin(time * wagFreq + this.phase + 0.7) * 0.35 * wagScale;
     }
+    // Sirip pektoral mengepak naik-turun sinkron wag ekor: pivot pecL/pecR
+    // tanpa rotasi awal di konstruktor (fin di dalamnya yang miring keluar),
+    // jadi rotasi-X pivot mengayun ujung fin pada bidang YZ. Kedua pivot
+    // wajib tanda berlawanan (fin kiri di -Z, kanan di +Z) agar keduanya
+    // bergerak vertikal bersamaan, bukan saling menegasikan. Amplitudo
+    // 0,45 rad, frekuensi wagFreq mengikuti kecepatan, phase -0,9 membuat
+    // kepakan sedikit tertinggal dari wag ekor, dan wagScale meredamnya
+    // x0,3 saat reducedMotion.
     if (this.pecL && this.pecR) {
       const flapPec = Math.sin(time * wagFreq + this.phase - 0.9) * wagScale;
-      this.pecL.rotation.x = -0.3 - flapPec * 0.5;
-      this.pecR.rotation.x = 0.3 + flapPec * 0.5;
+      this.pecL.rotation.x = -0.3 - flapPec * 0.45;
+      this.pecR.rotation.x = 0.3 + flapPec * 0.45;
     }
+
+    // Kilau emissive halus per frame: osilasi kecil di atas basis mutan/level
+    // supaya ikan tidak terlihat menyala statis. Formula frame ini yang
+    // menang atas penetapan diam di applyMutant/gainBites/restoreEaten
+    // (penetapan awal tetap ada sebagai nilai sebelum frame pertama) —
+    // terutama, mutan emas/rainbow tidak boleh turun ke basis level saat
+    // naik level. Clamp 0,04 menjaga basis level terendah tetap terlihat.
+    const emissiveBasis =
+      this.mutant === 1 ? 0.45 : this.mutant === 2 ? 0.18 : this.levelEmissiveIntensity(this.level);
+    this.bodyMat.emissiveIntensity = Math.max(
+      0.04,
+      emissiveBasis + Math.sin(time * 2.2 + this.phase) * 0.03,
+    );
 
     // Makan: cek kepala menyentuh pellet.
     const head = this.headPos(this.tmpV2);
@@ -606,6 +667,7 @@ export class Fish {
       this.accentMat?.emissive.setHSL(hue, 0.85, 0.35);
       this.tailStripeMat?.color.setHSL(hue, 0.7, 0.55);
       this.tailStripeMat?.emissive.setHSL(hue, 0.8, 0.4);
+      this.spotMat?.color.setHSL(hue, 0.65, 0.32);
     }
 
     // Mulut meluruh kembali ke skala dasar setelah membuka saat makan.
@@ -677,6 +739,7 @@ export class Fish {
       this.accentMat?.emissive.setHex(0xd97706);
       this.tailStripeMat?.color.setHex(0xf59e0b);
       this.tailStripeMat?.emissive.setHex(0xd97706);
+      this.spotMat?.color.setHex(0xb45309);
     } else if (this.mutant === 2) {
       this.bodyMat.emissive.setHex(0xffffff);
       this.bodyMat.emissiveIntensity = 0.18;
