@@ -1,4 +1,4 @@
-# BENCHMARK.md — fishslop-muse-ember1.1
+# BENCHMARK.md — FishSlop3D/muse-ember-1.1
 
 Arena benchmark: prompt yang sama (`prompt-3d-blender-harder.md`) dijalankan
 model bahasa apa pun, hasilnya dibuat jadi game 3D web, lalu **diaudit
@@ -119,7 +119,13 @@ bukti yang dinyatakan jujur di bawah.
   audit R9–R12 sampai seluruhnya 10/10 lagi), dan
   `v12-kedalaman-muse-ember` (tema berbaur mengikuti kuota, cahaya menipis
   mengikuti kedalaman, drift kamera idle, ambience kedalaman;
-  audit R12–R15 sampai seluruhnya 10/10 lagi);
+  audit R12–R15 sampai seluruhnya 10/10 lagi), dan
+  `v13-direktori-muse-ember` (rapikan direktori ke
+  `Dev/FishSlop3D/muse-ember-1.1`, README disederhanakan untuk awam +
+  versi Inggris `README.en.md` — default tetap Bahasa Indonesia).
+  Atas permintaan pemilik, seluruh tag historis (v1–v12) dikonsolidasikan
+  menjadi satu tag final ini; commit historis tetap utuh di riwayat
+  branch `muse-ember-1.1` dan daftar di atas adalah catatan teksnya;
   teks skor akhir di file ini diperbarui setelah tag-tag tersebut
 
 ### Skor putaran 1 → 2 (7 grader awal)

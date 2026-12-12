@@ -1,11 +1,12 @@
-# AGENTS.md — fishslop-muse-ember1.1
+# AGENTS.md — FishSlop3D/muse-ember-1.1
 
 Game web 3D Insaniquarium-style: pemain mengendalikan submarine third-person
 (di belakang sub) dan menjatuhkan makanan dari sub. Folder ini juga arena
 benchmark — prompt yang sama (`prompt-3d-blender-harder.md`) dijalankan
 model lain lalu dinilai dengan rubrik di `BENCHMARK.md`. Folder kanonis:
-`/home/neki/Dev/fishslop-muse-ember1.1` (diganti nama dari
-`fish-slop-muse-ember1.1` atas permintaan pemilik; hanya baca/tulis di sini).
+`/home/neki/Dev/FishSlop3D/muse-ember-1.1` — subfolder model ini di arena
+per-model `Dev/FishSlop3D/<model>/` (sejajar branch GitHub
+`muse-ember-1.1` di repo `fishslop-3d`); hanya baca/tulis di sini.
 
 ## Aturan keras
 
