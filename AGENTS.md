@@ -17,13 +17,21 @@ per-model `Dev/FishSlop3D/<model>/` (sejajar branch GitHub
 - **Multi-bahasa berbasis bukti — dipilih model itu sendiri per skenario.**
   Tidak ada bahasa yang dimandatkan dari awal (bukan "harus Rust/Python/Go").
   Untuk SETIAP komponen/skenario (AI & simulasi, logika shop/ekonomi,
-  efek/render, tooling dev, ML bila ada), model wajib: (1) enumerasi
-  kandidat bahasa yang toolchain-nya tersedia di mesin dan bisa jalan di
-  konteks komponen itu (mis. WASM untuk runtime browser, Python hanya
-  untuk tooling/offline), (2) benchmark workload yang sama di kandidat
-  itu (kecepatan, ukuran artefak, startup; bila komponen tidak bisa
-  dibenchmark langsung, nyatakan alasannya), (3) pilih yang terbaik
-  untuk skenario itu dan catat angka + alasannya di `BENCHMARK.md`.
+  efek/render, tooling dev, ML bila ada), model wajib: (1) **deliberasi
+  swarm dulu** — spawn sub-agent swarm dari model yang sama, masing-masing
+  mengevaluasi kandidat bahasa berbeda untuk skenario itu (kelebihan,
+  risiko, kriteria ukur), lalu model utama mensintesis hasil diskusi
+  mereka menjadi shortlist kandidat; (2) enumerasi kandidat bahasa yang
+  toolchain-nya tersedia di mesin dan bisa jalan di konteks komponen itu
+  (mis. WASM untuk runtime browser, Python hanya untuk tooling/offline),
+  (3) benchmark workload yang sama di kandidat shortlist itu (kecepatan,
+  ukuran artefak, startup; bila komponen tidak bisa dibenchmark langsung,
+  nyatakan alasannya), (4) pilih yang tercepat/paling efisien untuk
+  skenario itu — **angkalah penentunya, bukan suara swarm atau preferensi
+  awal model** — dan catat ringkasan deliberasi + angka + alasannya di
+  `BENCHMARK.md`. Bila tool sub-agent tidak tersedia di sesi itu,
+  deliberasi ditulis sebagai matriks evaluasi kandidat tertulis di
+  `BENCHMARK.md` sebelum memilih; benchmark tetap wajib sesudahnya.
   Hasil pilihan sesi ini (bukan mandat sesi lain): shell TypeScript +
   inti AI Rust/WASM 23 KB dengan fallback TS setara + `bench/` lintas
   bahasa + tooling Python. Bahasa yang kalah ukur di skenarionya tidak
