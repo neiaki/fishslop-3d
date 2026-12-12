@@ -14,14 +14,20 @@ per-model `Dev/FishSlop3D/<model>/` (sejajar branch GitHub
   Three.js di kode. Laptop pemilik tidak kuat untuk Blender.
 - **Tanpa package/crate baru** tanpa konfirmasi. Satu-satunya dependensi
   runtime: `three` (lihat `package.json`). Rust core tanpa dependensi eksternal.
-- **Multi-bahasa berbasis bukti.** Project ini memang multi-bahasa, bukan
-  TypeScript saja: shell TypeScript + inti AI Rust/WASM (23 KB, fallback TS
-  setara) + folder `bench/` pembanding workload identik lintas bahasa
-  (Go/C/C++/Java/Lua/TS) + tooling Python (`scripts/report.py`). Prinsipnya
-  untuk semua arena model: bahasa dipilih per-domain dari pengukuran
-  (ukuran artefak, kecepatan, startup); yang kalah ukur untuk browser
-  tidak dipasang di runtime. Keputusan dan angkanya dicatat di
-  `BENCHMARK.md`.
+- **Multi-bahasa berbasis bukti — dipilih model itu sendiri per skenario.**
+  Tidak ada bahasa yang dimandatkan dari awal (bukan "harus Rust/Python/Go").
+  Untuk SETIAP komponen/skenario (AI & simulasi, logika shop/ekonomi,
+  efek/render, tooling dev, ML bila ada), model wajib: (1) enumerasi
+  kandidat bahasa yang toolchain-nya tersedia di mesin dan bisa jalan di
+  konteks komponen itu (mis. WASM untuk runtime browser, Python hanya
+  untuk tooling/offline), (2) benchmark workload yang sama di kandidat
+  itu (kecepatan, ukuran artefak, startup; bila komponen tidak bisa
+  dibenchmark langsung, nyatakan alasannya), (3) pilih yang terbaik
+  untuk skenario itu dan catat angka + alasannya di `BENCHMARK.md`.
+  Hasil pilihan sesi ini (bukan mandat sesi lain): shell TypeScript +
+  inti AI Rust/WASM 23 KB dengan fallback TS setara + `bench/` lintas
+  bahasa + tooling Python. Bahasa yang kalah ukur di skenarionya tidak
+  dipasang di runtime hanya demi label.
 - Komentar kode Bahasa Indonesia, soal "kenapa". Tanpa `any`, `console.log`
   debug, atau TODO tak tertindaklanjuti.
 - Jangan hapus save pemain diam-diam; reset hanya lewat tombol eksplisit di
