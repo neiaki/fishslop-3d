@@ -116,7 +116,10 @@ bukti yang dinyatakan jujur di bawah.
   `v11-visi-muse-ember` (rombakan visual/UI/motion pasca-riset internet:
   ikon shop, kepak/roll/kilau ikan, siluet+caustics, marine snow, permukaan
   air, depth meter, vignette; perbandingan di `docs/COMPARISON.md`;
-  audit R9–R12 sampai seluruhnya 10/10 lagi);
+  audit R9–R12 sampai seluruhnya 10/10 lagi), dan
+  `v12-kedalaman-muse-ember` (tema berbaur mengikuti kuota, cahaya menipis
+  mengikuti kedalaman, drift kamera idle, ambience kedalaman;
+  audit R12–R15 sampai seluruhnya 10/10 lagi);
   teks skor akhir di file ini diperbarui setelah tag-tag tersebut
 
 ### Skor putaran 1 → 2 (7 grader awal)
@@ -227,18 +230,19 @@ setiap temuan ditutup dan dinilai ulang sampai **kedua belas auditor memberi
 10/10 pada snapshot final ini** (R8 aksesibilitas terakhir). Bug-hunt R5/R6
 memverifikasi gerbang di bawah dengan lariannya sendiri (angka cocok persis).
 
-### Gerbang teknis (snapshot v11 final)
+### Gerbang teknis (snapshot v12 final)
 
 - `bun test` — 73 pass, 0 fail (8 file: +ideas.test.ts untuk fitur IDEAS;
   `bunfig.toml` mengunci penemuan ke `tests/`)
 - `cargo test` — 8 pass, 0 fail (inti Rust native)
 - `cd bench/go-sim && go test ./...` — pass (bench polyglot)
 - `bunx tsc --noEmit` — bersih, exit 0
-- `bun run build` — hijau; JS 698.584 B (gzip-approx 184.158 B via
+- `bun run build` — hijau; JS 700.602 B (gzip-approx 184.736 B via
   `scripts/report.py`), CSS 17.660 B, HTML 4.616 B, WASM 23.057 B
   di `dist/wasm/` (peringatan chunk >500 kB adalah ukuran Three.js)
 - Sebelum sprint ini (panel final v6): JS 637.675 B, CSS 11.169 B, 44 test.
-  Snapshot v9: JS 692.443 B, CSS 15.993 B, 73 test.
+  Snapshot v9: JS 692.443 B, CSS 15.993 B, 73 test. Snapshot v11:
+  JS 698.584 B, CSS 17.660 B, 73 test.
 - Browser headless — 0 console error; jalur Rust aktif (ikan berkumpul ke
   pellet, coin guppy dewasa terpotong magnet, predator spawn & terpantau)
 

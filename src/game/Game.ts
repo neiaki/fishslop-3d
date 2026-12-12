@@ -164,6 +164,9 @@ export class Game {
   private bonusChoices: BonusId[] | null = null;
   private bonusPending = false;
   private kingPending = false;
+  private lastLookAt = -10;
+  private lastThemeBlend = -1;
+  private lastThemeBlendIdx = -1;
   /** Level tertinggi King yang sudah dikalahkan run ini (anti-farm reload). */
   private kingDefeatedLevel = 0;
   /** Anchor posisi sub saat kraken mulai grab; sub ditahan di dekatnya. */
@@ -726,6 +729,12 @@ export class Game {
     // --- Kamera dari mouse ---
     if (!attract) {
       const look = this.input.consumeLook(this.lookTmp);
+      if (look.dx !== 0 || look.dy !== 0) this.lastLookAt = this.time;
+      // Drift idle sangat pelan setelah 4 detik tanpa gerak lihat (dimatikan
+      // saat reduced-motion): kamera terasa "bernafas", bukan beku.
+      if (!this.reducedMotion && this.time - this.lastLookAt > 4) {
+        this.camYaw += Math.sin(this.time * 0.35) * step * 0.012;
+      }
       this.camYaw -= look.dx * 0.0026;
       this.camPitch = THREE.MathUtils.clamp(this.camPitch - look.dy * 0.0026, -1.05, 1.25);
       const wheel = this.input.consumeWheel();
@@ -761,8 +770,14 @@ export class Game {
       this.world.decorColliders,
       this.reducedMotion,
     );
+    // Kedalaman sub (0 permukaan .. 1 dasar) — satu besaran untuk dim cahaya
+    // dan ambience audio di bawahnya.
+    const depth01 = THREE.MathUtils.clamp((TANK.height - this.sub.position.y) / TANK.height, 0, 1);
+    // Cahaya matahari menipis mengikuti kedalaman sub (dari riset Subnautica).
+    this.world.applyDepthDim(depth01);
     this.audio.setEngine(attract ? 0 : this.sub.speedMag / subSpeed(this.engineLevel));
-    this.audio.setAmbience(attract ? 0.4 : 1);
+    // Ambience sedikit lebih pekat makin dalam (kedalaman dari permukaan).
+    this.audio.setAmbience(attract ? 0.4 : 0.8 + depth01 * 0.2);
 
     // Jejak gelembung propeller: laju mengikuti kecepatan, bukan ambang diskrit.
     this.bubbleTrailT -= step * (this.sub.speedMag / 6);
@@ -2045,7 +2060,31 @@ export class Game {
     s.prestigeReady = this.level >= 50;
     s.prestigeArmed = this.level >= 50 && this.time - this.prestigeArmedAt <= 5;
     s.favoriteOn = this.favoriteFish !== null;
-    s.depthM = Math.max(0, Math.round(TANK.height - this.sub.position.y));
+    const rawDepth = TANK.height - this.sub.position.y;
+    s.depthM = Math.max(0, Math.round(rawDepth));
+    // Tema berbaur halus menuju episode berikutnya seiring kuota terisi.
+    // Langkah dibatasi ±0,02 per refresh dan mengejar target secara konvergen:
+    // collect bernilai besar (diamond 200) tidak men-snap seluruh palet
+    // dalam satu frame, melainkan berbaur ~3 detik.
+    const blendTarget = this.eggReady
+      ? 1
+      : s.quotaNeed > 0
+        ? THREE.MathUtils.clamp(this.quotaCur / s.quotaNeed, 0, 1)
+        : 0;
+    const blendIdxChanged = this.themeIdx !== this.lastThemeBlendIdx;
+    const appliedBlend =
+      this.lastThemeBlend < 0 || blendIdxChanged
+        ? blendTarget
+        : this.lastThemeBlend +
+          THREE.MathUtils.clamp(blendTarget - this.lastThemeBlend, -0.02, 0.02);
+    if (blendIdxChanged || appliedBlend !== this.lastThemeBlend) {
+      this.lastThemeBlend = appliedBlend;
+      this.lastThemeBlendIdx = this.themeIdx;
+      this.world.setThemeBlend(this.themeIdx, appliedBlend);
+      // setThemeBlend menulis intensitas dasar; terapkan lagi dim kedalaman
+      // saat ini agar frame ini tidak berkedip terang tak ter-dim.
+      this.world.applyDepthDim(THREE.MathUtils.clamp(rawDepth / TANK.height, 0, 1));
+    }
     s.eggDirDeg = this.computeEggDirDeg();
     this.hud.update(s);
   }

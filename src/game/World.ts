@@ -110,6 +110,26 @@ export class World {
   private coralMats: Array<{ mat: THREE.MeshStandardMaterial; base: THREE.Color }> = [];
   /** Lampu gua: disimpan agar setTheme() bisa menurunkannya khusus tema gelap. */
   private caveLight: THREE.PointLight;
+  /**
+   * Intensitas dasar (belum di-dim) tema terakhir yang diterapkan lewat
+   * setTheme()/setThemeBlend(). applyDepthDim() selalu menghitung dari sini —
+   * bukan dari intensitas terkini — supaya pemanggilan bergantian antara
+   * applyTheme() dan applyDepthDim() tidak pernah menumpuk secara kumulatif.
+   * Nilai awal = tema 0 (sama seperti lampu konstruktor); setTheme(0) di akhir
+   * konstruktor menimpanya dengan nilai yang sama.
+   */
+  private baseSunIntensity = TANK_THEMES[0].sunIntensity;
+  private baseHemiIntensity = TANK_THEMES[0].hemiIntensity;
+  private baseFillIntensity = TANK_THEMES[0].fillIntensity;
+  /**
+   * Color temp untuk lerp tema: dipakai ulang tiap applyTheme() agar jalur
+   * blend (dipanggil berkala dari refreshHud Game) tidak mengalokasi per
+   * panggilan — Color.lerpColors() menulis langsung ke target yang sudah ada.
+   */
+  private themeColorA = new THREE.Color();
+  private themeColorB = new THREE.Color();
+  /** Hasil tint karang yang di-lerp sekali per applyTheme(), lalu dikalikan ke tiap material karang. */
+  private coralTintColor = new THREE.Color();
   /** Patch caustics lantai: dianimasikan di update() (geser pelan + denyut opacity). */
   private caustics: CausticPatch[] = [];
   /** Marine snow: posisi/kecepatan/fase partikel (objek Points-nya lokal;
@@ -1113,38 +1133,100 @@ export class World {
    * lampu, tint material pasir & karang (via material.color yang mengalikan
    * vertex colors/diffuse — vertex colors tidak diubah), dan intensitas
    * lampu gua yang berubah — geometri dan collider tidak disentuh agar
-   * pergantian tema tetap murah.
+   * pergantian tema tetap murah. Perilaku akhirnya sama persis seperti
+   * sebelumnya: setTheme(i) adalah applyTheme(tema i, tema i, 0).
    */
   setTheme(index: number): void {
+    const theme = this.themeAt(index);
+    this.applyTheme(theme, theme, 0);
+  }
+
+  /**
+   * Terapkan tema `index` yang berbaur (lerp) menuju tema berikutnya
+   * (index+1 modulo jumlah tema) sebesar `fracToNext` — dipakai transisi
+   * halus mengikuti progres kuota episode. `fracToNext` di-clamp 0..1 dan
+   * nilai non-finite jatuh ke 0 (tema `index` murni). Semua parameter tema
+   * ikut di-lerp lewat jalur yang sama dengan setTheme() (applyTheme),
+   * tanpa alokasi per panggilan: warna memakai Color temp pre-allocated.
+   */
+  setThemeBlend(index: number, fracToNext: number): void {
+    const themeCount = TANK_THEMES.length;
+    const fromIndex = this.themeIndex(index);
+    const frac = Number.isFinite(fracToNext) ? Math.min(1, Math.max(0, fracToNext)) : 0;
+    this.applyTheme(TANK_THEMES[fromIndex], TANK_THEMES[(fromIndex + 1) % themeCount], frac);
+  }
+
+  /**
+   * Redupkan pencahayaan mengikuti kedalaman sub (depth01 0..1 permukaan →
+   * dasar tangki; non-finite jatuh ke 0): sun ×(1−0,28·f), hemi ×(1−0,18·f),
+   * fill ×(1−0,10·f). Dihitung SELALU dari base intensity tema terakhir yang
+   * disimpan applyTheme() — bukan dari intensitas terkini — jadi panggilan
+   * berulang atau berselang-seling dengan setThemeBlend() tidak kumulatif.
+   * Warna, fog/background, dan lampu gua (cahaya lokal) tidak disentuh.
+   */
+  applyDepthDim(depth01: number): void {
+    const f = Number.isFinite(depth01) ? Math.min(1, Math.max(0, depth01)) : 0;
+    this.sun.intensity = this.baseSunIntensity * (1 - 0.28 * f);
+    this.hemisphere.intensity = this.baseHemiIntensity * (1 - 0.18 * f);
+    this.fill.intensity = this.baseFillIntensity * (1 - 0.1 * f);
+  }
+
+  /** Index tema yang dinormalisasi: dibulatkan ke bawah, di-wrap modulo jumlah tema; non-finite → 0. */
+  private themeIndex(index: number): number {
     const safeIndex = Number.isFinite(index) ? Math.floor(index) : 0;
-    const theme = TANK_THEMES[((safeIndex % TANK_THEMES.length) + TANK_THEMES.length) % TANK_THEMES.length];
+    const themeCount = TANK_THEMES.length;
+    return ((safeIndex % themeCount) + themeCount) % themeCount;
+  }
+
+  /** Tema pada index yang dinormalisasi (lihat themeIndex). */
+  private themeAt(index: number): TankTheme {
+    return TANK_THEMES[this.themeIndex(index)];
+  }
+
+  /**
+   * Inti penerapan tema: lerp semua parameter dari `from` ke `to` sebesar
+   * `frac` (0..1, sudah di-clamp pemanggil) — satu-satunya jalur untuk
+   * setTheme() maupun setThemeBlend() agar tabel/logika tidak terduplikasi.
+   * Intensitas hasil lerp disimpan sebagai base SEBELUM depth dim dan
+   * langsung ditulis ke lampu; applyDepthDim() kemudian mengalikannya dari
+   * base ini. Warna memakai temp pre-allocated (themeColorA/B/coralTintColor)
+   * dan Color.lerpColors() yang tidak mengalokasi bila target sudah ada.
+   */
+  private applyTheme(from: TankTheme, to: TankTheme, frac: number): void {
+    const colorA = this.themeColorA;
+    const colorB = this.themeColorB;
     const background = this.scene.background;
     if (background instanceof THREE.Color) {
-      background.setHex(theme.background);
+      background.lerpColors(colorA.setHex(from.background), colorB.setHex(to.background), frac);
     }
     const fog = this.scene.fog;
     if (fog) {
-      fog.color.setHex(theme.background);
+      fog.color.lerpColors(colorA.setHex(from.background), colorB.setHex(to.background), frac);
     }
-    this.sun.color.setHex(theme.sunColor);
-    this.sun.intensity = theme.sunIntensity;
-    this.hemisphere.color.setHex(theme.hemiSky);
-    this.hemisphere.groundColor.setHex(theme.hemiGround);
-    this.hemisphere.intensity = theme.hemiIntensity;
-    this.fill.color.setHex(theme.fillColor);
-    this.fill.intensity = theme.fillIntensity;
+    this.sun.color.lerpColors(colorA.setHex(from.sunColor), colorB.setHex(to.sunColor), frac);
+    this.baseSunIntensity = from.sunIntensity + (to.sunIntensity - from.sunIntensity) * frac;
+    this.sun.intensity = this.baseSunIntensity;
+    this.hemisphere.color.lerpColors(colorA.setHex(from.hemiSky), colorB.setHex(to.hemiSky), frac);
+    this.hemisphere.groundColor.lerpColors(colorA.setHex(from.hemiGround), colorB.setHex(to.hemiGround), frac);
+    this.baseHemiIntensity = from.hemiIntensity + (to.hemiIntensity - from.hemiIntensity) * frac;
+    this.hemisphere.intensity = this.baseHemiIntensity;
+    this.fill.color.lerpColors(colorA.setHex(from.fillColor), colorB.setHex(to.fillColor), frac);
+    this.baseFillIntensity = from.fillIntensity + (to.fillIntensity - from.fillIntensity) * frac;
+    this.fill.intensity = this.baseFillIntensity;
     // Tint material: color mengalikan vertex colors pasir / warna dasar
-    // karang, jadi cukup setHex/copy dari warna dasar (idempoten antar tema).
-    this.sandMat.color.setHex(theme.sandTint);
-    const coralTint = new THREE.Color(theme.coralTint);
+    // karang, jadi cukup lerp/copy dari warna dasar (idempoten antar tema).
+    this.sandMat.color.lerpColors(colorA.setHex(from.sandTint), colorB.setHex(to.sandTint), frac);
+    const coralTint = this.coralTintColor;
+    coralTint.lerpColors(colorA.setHex(from.coralTint), colorB.setHex(to.coralTint), frac);
     for (const entry of this.coralMats) {
       entry.mat.color.copy(entry.base).multiply(coralTint);
       // Emissive asli karang = warna dasarnya, jadi ikut ditint dari salinan
       // warna dasar (bukan ditumpuk) supaya pijar tidak tetap oranye asal.
       entry.mat.emissive.copy(entry.base).multiply(coralTint);
     }
-    // Tema Gua Biolume (skala 0,35) sengaja meredupkan lampu gua.
-    this.caveLight.intensity = CAVE_LIGHT_BASE_INTENSITY * theme.caveLightScale;
+    // Tema Gua Biolume (skala 0,35) sengaja meredupkan lampu gua; ikut di-lerp.
+    const caveLightScale = from.caveLightScale + (to.caveLightScale - from.caveLightScale) * frac;
+    this.caveLight.intensity = CAVE_LIGHT_BASE_INTENSITY * caveLightScale;
   }
 
   /**
