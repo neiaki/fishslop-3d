@@ -1,5 +1,18 @@
 # Ide Gila — Peta Jalan fishslop Menjadi Matang
 
+> **Status: inti seluruh Tier S/A/B sudah diimplementasikan** dalam sprint
+> besar "semua ide gila", ditambah peti gua dua tahap 50/50 seiring tangki
+> yang diperbesar ke 76×46×26. Sub-spesifikasi yang menyusul/belum
+> (tercatat jujur, bukan disembunyikan): Ultrabait belum bisa dibeli di
+> shop & tanpa cooldown; berlian L5 polos hanya dari angel (guppy/tetra L5 polos belum mencapai
+> ambang 75 coin); King tanpa gelembung pengganggu & unlock dekorasi
+> permanen; belum ada mode screensaver khusus (attract menu yang ada);
+> tema episode mengubah cahaya, tint pasir/karang (belum siluet dekorasi
+> khas); Red Tide memanggil satu predator lebih cepat (bukan dua); laser
+> Lv2 belum menyebar visual; mode foto belum kamera bebas; favorit belum
+> mengikuti/menggigil (hanya coin + kebal buruan). Daftar di bawah adalah
+> catatan asal-usul ide; status per fitur mengikuti kode di `src/game/`.
+
 Dokumen ide untuk sprint-sprint berikutnya. Semua ide sengaja ala
 **Insaniquarium Deluxe** (itu memang DNA game ini), disesuaikan dengan
 keunikan kita: pemain mengendarai submarine third-person, bukan klik

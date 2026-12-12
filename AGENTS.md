@@ -1,163 +1,142 @@
 # AGENTS.md — fishslop-muse-ember1.1
 
-Game web 3D **fishslop**: Insaniquarium-style fish feeding game, tapi pemain
-mengendalikan submarine kecil dari sudut pandang third-person (di belakang
-sub, gaya Subnautica) dan menjatuhkan makanan dari sub — bukan klik mouse
-untuk memberi makan.
+Game web 3D Insaniquarium-style: pemain mengendalikan submarine third-person
+(di belakang sub) dan menjatuhkan makanan dari sub. Folder ini juga arena
+benchmark — prompt yang sama (`prompt-3d-blender-harder.md`) dijalankan
+model lain lalu dinilai dengan rubrik di `BENCHMARK.md`. Folder kanonis:
+`/home/neki/Dev/fishslop-muse-ember1.1` (diganti nama dari
+`fish-slop-muse-ember1.1` atas permintaan pemilik; hanya baca/tulis di sini).
 
-Folder ini juga **arena benchmark**: prompt permainan yang sama
-(`prompt-3d-blender-harder.md`) dijalankan model bahasa apa pun, lalu
-hasilnya dinilai dengan rubrik di `BENCHMARK.md`. Nama folder memakai nama
-model yang menjalankannya (mis. `fishslop-muse-ember1.1`).
+## Aturan keras
 
-## Aturan wajib
+- **Tanpa Blender, tanpa aset eksternal/CDN.** Semua model prosedural dari
+  Three.js di kode. Laptop pemilik tidak kuat untuk Blender.
+- **Tanpa package/crate baru** tanpa konfirmasi. Satu-satunya dependensi
+  runtime: `three` (lihat `package.json`). Rust core tanpa dependensi eksternal.
+- Komentar kode Bahasa Indonesia, soal "kenapa". Tanpa `any`, `console.log`
+  debug, atau TODO tak tertindaklanjuti.
+- Jangan hapus save pemain diam-diam; reset hanya lewat tombol eksplisit di
+  overlay awal. Jangan cari implementasi game sejenis di mesin ini —
+  referensi Insaniquarium cukup dari prompt + `IDEAS.md`.
 
-- **Hanya baca/tulis kode dari folder ini.** Jangan cari implementasi game
-  sejenis di tempat lain dalam mesin. Referensi permainan asli (Insaniquarium)
-  cukup dari deskripsi di `prompt-3d-blender-harder.md`.
-- **Tanpa Blender, tanpa aset eksternal.** Laptop pemilik tidak kuat untuk
-  Blender. Semua model 3D (submarine, ikan, predator, dekorasi tangki) wajib
-  prosedural dari geometri Three.js di dalam kode. Jangan menambah file
-  `.glb/.gltf`/tekstur eksternal, jangan menyarankan install Blender.
-- **Jangan install package baru tanpa konfirmasi.** Stack: shell Vite +
-  TypeScript strict + Three.js (bun), inti AI ikan Rust/WASM
-  (`rust/fishslop-core`, tanpa dependensi eksternal) yang dipanggil batch
-  dari `src/game/RustCore.ts`. Jangan menambah crate/package tanpa izin.
-  ABI buffer Rust↔TS hanya diubah bersamaan di kedua sisi + test-nya.
-- **Verifikasi sebelum selesai** (semua harus hijau):
-  ```bash
-  bun test            # logika TS murni + artefak WASM (tests/)
-  cargo test --manifest-path rust/fishslop-core/Cargo.toml   # logika Rust native
-  bunx tsc --noEmit   # typecheck strict
-  bun run build       # production build (memakai artefak WASM ter-commit)
-  bun run dev         # jalankan manual: http://localhost:5173
-  ```
-  Rebuild WASM paksa: `FORCE_WASM=1 bun run build:wasm`.
-  Bila ragu soal perilaku visual, screenshot dengan browser headless dan
-  periksa tidak ada error di console.
-- Simpan progres pemain otomatis ke `localStorage` (key `fishslop-save-v1`).
-  Perubahan state baru harus ikut tersimpan & bisa di-reset dari overlay awal.
-  Satu tab aktif diasumsikan: tab lain yang menulis save memicu reload ke
-  snapshot terbaru (listener `storage` di Game.ts) — jangan dua tab bermain.
-- Komentar kode dalam Bahasa Indonesia, jelaskan "kenapa", bukan "apa".
-  Nama file modul game `PascalCase` mengikuti tabel arsitektur di bawah
-  (`main.ts`/`types.ts`/`style.css` lowercase), folder `kebab-case`,
-  variabel/fungsi `camelCase`, komponen/tipe `PascalCase`,
-  konstanta `UPPER_SNAKE_CASE`.
+## Perintah (semua harus hijau sebelum selesai)
 
-## Arsitektur
-
-```text
-src/
-  main.ts            entry: buat Game, wiring overlay awal & reset save
-  style.css          semua styling HUD/overlay (vanilla CSS, tanpa framework)
-  game/
-    types.ts         konstanta tangki, definisi ikan/upgrade, fungsi ekonomi
-                     murni (fishCost, quotaForLevel, growthStage, ...) + test
-    Game.ts          orkestrator: loop fixed-step 60Hz, state (coin/level/
-                     upgrade), spawn ikan/predator/egg, kamera third-person,
-                     laser, save/load, kolisi coin & telur
-    Submarine.ts     model prosedural + controller: gerak relatif kamera,
-                     boost, orientasi mengikuti kecepatan, propeller
-    Fish.ts          model prosedural per jenis + AI: cari makanan, makan &
-                     tumbuh (3 tahap), kabur dari predator, jatuhkan coin
-    Predator.ts      "Gloop" angler: masuk dari atas, buru ikan terdekat,
-                     makan 1 ikan lalu pergi, kena laser punya HP
-    World.ts         tangki kaca, lantai pasir, batu/karang/rumput laut,
-                     gelembung (InstancedMesh), plankton, sinar cahaya
-    Effects.ts       pool pellet makanan, pool coin, beam laser, burst
-                     partikel — semua reuse objek, tanpa alokasi per frame
-    Input.ts         keyboard + pointer lock mouse + drag sentuh + tombol
-                     sentuh; `justPressed` di-consume per key dan dibersihkan
-                     penuh saat attract/pause/blur/hidden
-    Audio.ts         efek suara synth WebAudio (tanpa file audio)
-    Hud.ts           DOM HUD: coin, kuota level, shop, banner, tombol sentuh
-    RustCore.ts      loader WASM inti AI Rust; gagal muat -> jalur TS di Fish
-    Pets.ts          pet Stinky pengoleksi coin & Wadsworth penyambar petir
-tests/
-  economy.test.ts    test bun untuk fungsi murni di types.ts
-  fish.test.ts       test bun: ikan makan/tumbuh, coin dewasa, kabur predator
-  effects.test.ts    test bun: pool pellet/coin tidak gagal senyap
-  save.test.ts       test bun: parser save (migrasi, korup, clamp, egg)
-  rustcore.test.ts   test bun: artefak WASM Rust (instantiate + compute)
-  predator.test.ts   test bun: state machine predator (damage/leave/HP per level)
-  polish.test.ts     test bun: submarine clamp, predator gerak, burst pool
-rust/fishslop-core/  crate Rust AI ikan -> public/wasm/fishslop-core.wasm
-                     (scripts/build-wasm.sh; artefak ter-commit, 23 KB)
-docs/                screenshot bukti benchmark (menu, gameplay, predator)
-
-prompt-3d-blender-harder.md   prompt benchmark (sumber kebenaran request)
-BENCHMARK.md                  pola Theo (t3.gg) + rubrik penilaian model
-README.md                     cara main & menjalankan
+```bash
+bun test                                   # semua test bun (tests/, 8 file)
+bun test tests/ideas.test.ts               # satu file — pola yang sama untuk file lain
+cargo test --manifest-path rust/fishslop-core/Cargo.toml
+bunx tsc --noEmit                          # atau: bun run typecheck
+bun run build                              # urutan: build:wasm -> tsc -> vite build
+bun run dev                                # http://localhost:5173
+cd bench/go-sim && go test ./...           # bench Go native (bukan runtime game)
+python3 -B scripts/report.py               # laporan ukuran dist+tag utk BENCHMARK.md
 ```
 
-Prinsip inti (`Game.ts`): **fixed timestep** akumulator 60 Hz, `dt` di-clamp,
-semua pool efek reuse objek. Game harus tetap stabil pada tangki penuh
-(maks 42 ikan + predator).
+- `bunfig.toml` mengunci pencarian test ke `tests/` (`root = "tests"`) dan
+  `tsconfig.json` memakai `noEmit` — `bun test` polos tidak akan menyapu
+  salinan di `dist/`/`bench/`, dan `tsc` polos tidak meng-emit ke `dist/`.
 
-## Loop permainan (jangan diubah tanpa alasan kuat)
+- `bun run build:wasm` memakai artefak WASM **ter-commit**
+  (`public/wasm/fishslop-core.wasm`, 23 KB); rebuild paksa dari sumber Rust:
+  `FORCE_WASM=1 bun run build:wasm`.
+- Ragu soal visual: screenshot browser headless, pastikan 0 console error.
+  Gotcha terverifikasi: **Brave/Brave Origin headless membekukan
+  `requestAnimationFrame`** (permukaan tak digambar → HUD tak pernah
+  ter-update di harness itu, bukan bug game). Untuk uji masuk-game pakai
+  Chromium bersih, atau Brave + flag unthrottle (`--disable-backgrounding-
+  occluded-windows --run-all-compositor-stages-before-draw` dst).
+- Screenshot bukti benchmark tinggal di `docs/`.
 
-1. Pemain menggerakkan sub (WASD relatif kamera, Space naik, C turun,
-   Shift boost), kamera orbit third-person via mouse (pointer lock),
-   scroll = zoom.
-2. Klik kiri / F = drop pellet dari bawah sub. Ikan mengejar, makan,
-   tumbuh 3 tahap; ikan dewasa menjatuhkan coin berkala.
-3. Coin tenggelam pelan; sentuh dengan sub untuk mengumpulkan.
-   Coin dipakai untuk beli ikan (Guppy 80 / Neon Tetra 250 / Angelfish 600,
-   harga naik per jenis), upgrade Food Dropper, Engine, Laser.
-4. Predator muncul berkala: memangsa 1 ikan lalu pergi. Laser (klik kanan/G,
-   setelah upgrade) punya damage; predator mati menjatuhkan coin bounty.
-5. Coin terkumpul mencapai kuota level → golden egg muncul → sentuh egg
-   (atau Enter) = naik level: bonus coin, predator lebih sering, kuota naik.
-6. Bila semua ikan habis dan coin < harga Guppy, beri 1 Guppy gratis
-   (rescue) supaya pemain tidak soft-lock.
-7. Pet: Stinky (siput bawaan) mengumpulkan coin di lantai; Wadsworth
-   (kuda laut petir penyerang, kini bawaan permanen termasuk save lama)
-   menyambar predator otomatis. Predator masuk/keluar lewat portal
-   horizontal di dekat permukaan tangki. Ikan naik level 1–5
-   (`fishLevel`) yang memperbesar skala dan melipatgandakan coin.
-8. Ikan dewasa beranak (`Fish.onBreed` → `Game.processBirths`): guppy
-   ~15 dtk, tetra ~35 dtk, angel ~70 dtk (acak ±30%, hanya tahap dewasa,
-   berhenti saat tangki penuh 42 ikan). Bayi sejenis induknya, tersimpan,
-   dan harus makan untuk tumbuh. Ide lanjutan ada di `IDEAS.md`.
+## Arsitektur (yang tidak terlihat dari nama file)
 
-## Kontrol
+- `src/game/Game.ts` — orkestrator: loop fixed-step 60 Hz (akumulator),
+  state ekonomi, kamera, laser, save/load, dan semua sistem pusat
+  (breeding queue, golden guppy, peristiwa tangki, kraken, favorit, bonus
+  egg, peti gua, prestige). Hampir semua fitur baru bermuara di sini.
+- `src/game/types.ts` — **sumber tunggal** konstanta & fungsi murni:
+  `TANK`, kapasitas (42 ikan/160 pellet), `growthStage`/`fishLevel`,
+  tema episode, `pickBonuses`, prestasi, dan `parseSaveData`.
+- `src/game/Fish.ts` — model + AI ikan. Jalur utama memakai inti Rust/WASM
+  batch per step (`RustCore.ts`); tersedia fallback TS setara bila WASM
+  gagal muat — jangan buat perilaku yang hanya ada di satu jalur.
+- `src/game/Predator.ts` — Gloop lewat portal; `spawn(level, king?)`
+  (King Gloop: HP+12, skala 1,9, makan sampai 3 ikan, portal ×1,6).
+- `src/game/Pets.ts` — Stinky (coin), Wadsworth (petir), Beetoven (pulsa
+  musik → `onBeetovenPulse`). Callback di `PetContext` yang menerapkan efek.
+- `src/game/Kraken.ts` — lengan kraken state machine
+  (`startGrab/release/update`, `state`, `tipPos`); Game yang membaca
+  `state === "grab"` dan menangani cara lolos (boost/laser).
+- `src/game/World.ts` — tangki + `decorColliders` (dipakai kamera pull-in,
+  sub, dan ikan) + `setTheme(index)` per episode (10 level, 4 tema) + gua
+  dan peti di dalamnya (`caveChestPos`, `setChestOpen`, `rattleChest`).
+- `src/game/Effects.ts` — pool pellet/coin/beam/burst; `spawnPellet(…, ultra?)`,
+  `setCurrent(x)` untuk arus, `zap(from,to,color)` untuk ikan psikis.
+- `src/game/Submarine.ts` — controller kamera-relatif + tabrakan dekorasi +
+  `setUpgradeVisuals(food,engine,laser)` (model berubah mengikuti upgrade).
+- `src/game/Hud.ts` — semua DOM HUD/shop/banner/modal bonus dibangun di JS.
+  Menambah field `HudState`/callback wajib diubah **bersama** di Game
+  (`hudState` + objek callbacks) atau `tsc` gagal.
+- `rust/fishslop-core` — AI ikan Rust→WASM. ABI (`FISH_STRIDE` dst.) hanya
+  diubah bersamaan di `lib.rs`, `RustCore.ts`, `types.ts` + test-nya.
 
-| Aksi | Tetikus+keyboard | Sentuh |
-|---|---|---|
-| Berenang | W A S D (relatif kamera) | tombol arah di layar |
-| Naik / turun | Space / C | tombol naik/turun |
-| Boost | Shift | — |
-| Lihat kamera | Mouse (pointer lock) | seret layar |
-| Drop makanan | Klik kiri / F | tombol DROP |
-| Laser | Klik kanan / G (setelah upgrade) | tombol LASER |
-| Zoom kamera | Scroll | — |
-| Ambil egg | Enter atau sentuh egg | sentuh egg |
-| Beli dari shop | `1`–`7` (juga Numpad) | ketuk tombol shop |
-| Pause | Esc (keluar pointer lock) | tombol bantu di HUD |
-| Mute | M | tombol mute di HUD |
+Prinsip: pool objek reuse, tanpa alokasi per frame di hot loop; game harus
+stabil di tangki penuh. Urutan shop `1`–`6` berasal dari
+`SHOP_ORDER`/`SHOP_DIGIT_KEYS` di types — jangan hardcode urutan di tempat
+lain. Nomor `7` Wadsworth masih hardcode di tiga tempat (shortcut Game,
+`<kbd>7</kbd>` Hud, teks overlay main) — ubah ketiganya bila nomornya berubah.
 
-## Benchmark (untuk yang menjalankan prompt ini sebagai model)
+## Loop & state yang mudah salah
 
-1. Baca `prompt-3d-blender-harder.md` — itu request-nya. Abaikan kata
-   "Blender" di dalamnya: pemilik menggantinya dengan model prosedural
-   Three.js (lihat aturan di atas).
-2. Kerjakan di folder ini sampai game benar-benar bisa dimainkan
-   end-to-end (bukan mockup): drop food → ikan makan → coin → beli →
-   predator → naik level.
-3. Catat di `BENCHMARK.md`: model, waktu pengerjaan, skor per kriteria
-   rubrik, dan screenshot/video bukti. Jujur — skor mengada-ada merusak
-   nilai benchmark bagi pemilik.
-4. Pola rujukan: Theo (t3.gg) — https://x.com/theo/status/2095751225283350624
-   ("Install Blender → buka coding app → paste prompt → game muncul").
-   Di sini langkah Blender diganti model prosedural; sisanya sama:
-   sesederhana mungkin, hasilkan game utuh, bukan kerangka.
+- Makan = `eaten` gigitan → `growthStage` (≥3 remaja, ≥8 dewasa) dan
+  `fishLevel` 1–5 (≥3/8/20/40). Ukuran & coin dari situ; tersimpan via `eaten`.
+- Ikan hanya membesar **karena makan** (bukan timer pasif). Dewasa beranak
+  via `FishContext.onBreed` → Game **mengantrekan** lalu `processBirths()`
+  setelah loop ikan selesai. Jangan spawn ikan di tengah iterasi `this.fish`.
+- Save: `localStorage` key `fishslop-save-v1`. State persisten baru wajib
+  lewat `parseSaveData` (sanitasi per-field di types) + `Game.save/loadSave`
+  + test. Satu tab aktif: listener `storage` me-reload tab lain.
+- Bonus egg: 3 pecahan → modal `Hud.showBonus` + `bonusOpen` menghentikan
+  stepping (bukan `paused`). Pecahan dari predator mati (King selalu) dan
+  Golden Guppy; pilihan dari `pickBonuses` (types) dan **dipersist**
+  (`bonusChoices` di save) supaya reload tidak me-roll ulang.
+- Peti gua: percobaan tiap 60–90 dtk oleh `rollChest` (types) — dua gerbang
+  50/50 (terbuka? lalu berisi?), hadiah dari `Game.giveChestReward`.
+  King anti-farm: `kingDefeatedLevel` tersimpan; spawn King hanya bila
+  `level > kingDefeatedLevel`.
+- Peristiwa tangki (timer di Game): Bloom = `FishContext.eatMult` 2;
+  Red Tide = predator datang segera; Current = `Effects.setCurrent`;
+  Quake = goyangan + batu jatuh milik Game (sementara jadi collider).
+- Favorit (tombol V): ikan favorit dikecualikan dari target predator —
+  jangan kembalikan ia ke daftar buruan di `updatePredator`.
+- Pointer lock: gagal 2× → mode fallback drag-mouse (`lockFallback` +
+  `input.mouseFallback`); lock yang kemudian sukses membersihkan keduanya
+  agar pause Esc normal lagi. Shortcut shop diproses di `loop()` di luar
+  gerbang pause agar tetap jalan; key utilitas (Q/H/V) ikut pola yang sama;
+  ketiganya tetap digate `!bonusOpen`.
 
-## Yang dilarang
+## UI
 
-- Menambah dependensi runtime di luar `three` tanpa izin.
-- Memuat aset dari CDN/URL eksternal (game harus jalan offline setelah
-  `bun install`).
-- Mengubah file di `tests/` tanpa menjalankan `bun test` ulang.
-- Menghapus save pemain diam-diam; reset hanya lewat tombol eksplisit.
-- `any` di TypeScript, `console.log` debug tertinggal, TODO tanpa tindak lanjut.
+- Kontrol lengkap ada di `README.md` — jangan duplikasi manual di sini.
+- Spacing <480px diatur blok `@media (max-width: 480px)` **kedua** di
+  `style.css` (geometri dua-baris: hud-actions wrap, topbar/banner/egg-dir/
+  shop digeser konsisten). Blok ≤480px pertama hanya berisi hal non-geometri
+  — jangan tambah deklarasi top/flex-wrap/max-height di situ (akan mati
+  tertimpa, pernah jadi temuan audit). Verifikasi tiap ubah layout dengan
+  screenshot 320/360/390/430px.
+- Mode foto (`photo-mode` di root HUD) menyembunyikan chrome **kecuali
+  tombol Foto itu sendiri** (jalan keluar sentuh) — elemen baru di HUD
+  harus ikut pola itu.
+- Game harus terbaca tanpa pointer lock (fallback drag) dan di sentuh.
+
+## Benchmark (menjalankan prompt ini sebagai model)
+
+1. `prompt-3d-blender-harder.md` adalah request — abaikan kata "Blender"
+   (diganti prosedural, lihat aturan keras). File itu harus tetap **murni
+   22 baris** persis screenshot pemilik; jangan tambahkan anotasi di dalamnya.
+2. Selesaikan game end-to-end (drop food → makan → coin → beli → predator →
+   naik level), bukan mockup.
+3. Catat di `BENCHMARK.md` apa adanya: skor hanya dari laporan auditor
+   sungguhan, angka build dari `dist/` terakhir, snapshot via git tag.
+   Skor mengada-ada merusak nilai benchmark bagi pemilik.
+4. Peta fitur lanjutan ada di `IDEAS.md` (sudah diimplementasikan bertahap;
+   cek sebelum mengusulkan/menambah fitur duplikat).

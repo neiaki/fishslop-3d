@@ -1,7 +1,7 @@
 // CSS dimuat render-blocking dari <link> di index.html (anti-FOUC);
 // sengaja tidak di-import di sini agar tidak dobel.
 import { Game } from "./game/Game";
-import { SHOP_ORDER } from "./game/types";
+import { ACHIEVEMENTS, SHOP_ORDER } from "./game/types";
 
 const container = document.getElementById("game") as HTMLElement;
 const overlay = document.getElementById("overlay") as HTMLElement;
@@ -25,6 +25,26 @@ if (shopOrderEl) {
     SHOP_ORDER.map((a, i) => `${i + 1} ${SHOP_NAMES[a]}`).join(" · ") + " · 7 Wadsworth";
 }
 
+// Daftar prestasi diturunkan dari ACHIEVEMENTS + status Game, di-render ulang
+// tiap overlay tampil agar prestasi baru dari sesi terakhir ikut terlihat.
+function renderAchievements(): void {
+  const listEl = document.getElementById("achievementsList");
+  if (!listEl) return;
+  const unlocked = new Set(game.getUnlockedAchievements());
+  listEl.replaceChildren(
+    ...ACHIEVEMENTS.map((a) => {
+      const li = document.createElement("li");
+      if (unlocked.has(a.id)) {
+        li.textContent = `★ ${a.name} — ${a.desc}`;
+      } else {
+        li.textContent = `🔒 ${a.name} — ${a.desc}`;
+        li.className = "locked";
+      }
+      return li;
+    }),
+  );
+}
+
 function showOverlay(resumeText: boolean): void {
   playBtn.textContent = resumeText ? "Lanjutkan bermain" : "Klik untuk bermain";
   overlay.classList.remove("hidden");
@@ -32,6 +52,7 @@ function showOverlay(resumeText: boolean): void {
   // Tab tidak menyusuri tombol yang tak terlihat.
   const hudEl = document.getElementById("hud");
   if (hudEl) hudEl.inert = true;
+  renderAchievements();
   requestAnimationFrame(() => playBtn.focus());
 }
 
@@ -55,7 +76,7 @@ playBtn.addEventListener("click", () => {
 game.onLockChange = (locked) => {
   if (!game.started) return;
   if (locked) hideOverlay();
-  else if (!game.isCoarsePointer) showOverlay(true);
+  else if (!game.isCoarsePointer && !game.bonusOpen) showOverlay(true);
 };
 
 // Gagal kunci mouse (mis. klik terlalu cepat setelah Esc): tampilkan lagi
@@ -91,4 +112,5 @@ resetBtn.addEventListener("click", () => {
 });
 
 // Presentasi awal memakai jalur yang sama (inert HUD + fokus ke tombol main).
+renderAchievements();
 showOverlay(false);

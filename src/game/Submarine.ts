@@ -4,6 +4,16 @@ import { TANK, haloSprite, subSpeed, type SphereCollider } from "./types";
 
 const ZERO = new THREE.Vector3(0, 0, 0);
 
+// Skala visual per level upgrade (index = level-1), dipakai setUpgradeVisuals().
+/** Tangki pellet makin besar mengikuti level Food Dropper (1..3). */
+const FOOD_TANK_SCALES: readonly number[] = [0.7, 1.05, 1.35];
+/** Hub buritan menyala makin terang mengikuti level Engine (1..3). */
+const ENGINE_GLOW_INTENSITIES: readonly number[] = [0.4, 0.9, 1.5];
+/** Halo buritan makin pekat mengikuti level Engine (1..3). */
+const ENGINE_HALO_OPACITIES: readonly number[] = [0.22, 0.42, 0.62];
+/** Halo buritan makin besar mengikuti level Engine (1..3). */
+const ENGINE_HALO_SCALES: readonly number[] = [0.85, 1.05, 1.25];
+
 /**
  * Submarine prosedural (maju menghadap +Z) + controller.
  * Gerakan sepenuhnya relatif kamera: W selalu maju ke arah kamera melihat,
@@ -18,6 +28,16 @@ export class Submarine {
   private beaconMat: THREE.MeshStandardMaterial;
   private antenna: THREE.Mesh;
   private propBlurMat: THREE.MeshBasicMaterial;
+  /** Tangki pellet di punggung badan; diskalakan setUpgradeVisuals() per level food. */
+  private foodTank: THREE.Mesh;
+  /** Material hub propeller khusus: emissive-nya dinaikkan per level engine. */
+  private engineGlowMat: THREE.MeshStandardMaterial;
+  /** Halo sprite di buritan; opacity/scale-nya mengikuti level engine. */
+  private engineHalo: THREE.Sprite;
+  /** Laras laser kiri (utama, tampil sejak laser level 1). */
+  private laserBarrelL: THREE.Group;
+  /** Laras laser kanan (kedua, baru muncul di laser level 2). */
+  private laserBarrelR: THREE.Group;
   private chuteTip = new THREE.Object3D();
   private noseTip = new THREE.Object3D();
 
@@ -208,7 +228,7 @@ export class Submarine {
 
     // Sirip ekor vertikal + horizontal.
     const tailV = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.95, 0.7), finMat);
-    tailV.position.set(0, 0.35, -1.3);
+    tailV.position.set(0, 0.22, -1.3);
     this.model.add(tailV);
     const tailH = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.08, 0.6), finMat);
     tailH.position.set(0, 0, -1.3);
@@ -218,7 +238,17 @@ export class Submarine {
     this.model.add(keel);
 
     // Propeller di buritan.
-    const propHub = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.4, 12), darkMat);
+    // Material hub khusus (bukan darkMat bersama): emissiveIntensity-nya
+    // dinaikkan setUpgradeVisuals() mengikuti level engine tanpa
+    // ikut menyalakan bagian gelap lain yang memakai darkMat.
+    this.engineGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x164e63,
+      emissive: 0x22d3ee,
+      emissiveIntensity: 0.4,
+      metalness: 0.6,
+      roughness: 0.35,
+    });
+    const propHub = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.4, 12), this.engineGlowMat);
     propHub.rotation.x = -Math.PI / 2;
     this.propeller.add(propHub);
     const bladeGeo = new THREE.BoxGeometry(0.1, 0.66, 0.04);
@@ -250,6 +280,35 @@ export class Submarine {
     this.propeller.position.set(0, 0, -1.55);
     this.model.add(this.propeller);
 
+    // Halo buritan: sprite aditif tepat di belakang propeller supaya upgrade
+    // engine terbaca dari kamera third-person (yang selalu melihat buritan).
+    this.engineHalo = haloSprite(0x22d3ee, 0.85, 0.22);
+    this.engineHalo.position.set(0, 0, -1.72);
+    this.engineHalo.renderOrder = 6;
+    this.model.add(this.engineHalo);
+
+    // Tangki pellet di punggung badan, khusus indikator visual Food Dropper:
+    // silinder metalik sejajar sumbu badan (belakang menara). Dasar tangki
+    // sengaja separuh tertanam di hull — diskalakan setUpgradeVisuals()
+    // (0,7/1,05/1,35): dasarnya tetap menyentuh hull di semua level.
+    this.foodTank = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.22, 0.66, 18),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.3 }),
+    );
+    this.foodTank.rotation.x = Math.PI / 2;
+    this.foodTank.position.set(0, 0.55, -0.95);
+    this.model.add(this.foodTank);
+    // Dudukan tangki: menjembatani dasar tangki ke hull di semua level
+    // (dasar lvl1 bersebelahan 0,033 di atas permukaan hull di pusatnya —
+    // bracket ini yang terlihat menopangnya, bukan celah udara).
+    const tankMount = new THREE.Mesh(
+      new THREE.BoxGeometry(0.3, 0.3, 0.55),
+      new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.7, roughness: 0.45 }),
+    );
+    tankMount.position.set(0, 0.38, -0.95);
+    tankMount.castShadow = true;
+    this.model.add(tankMount);
+
     // Saluran makanan di perut sub (pellet keluar dari sini).
     const chute = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.32, 12), darkMat);
     chute.position.set(0, -0.55, 0.25);
@@ -260,6 +319,36 @@ export class Submarine {
     // Titik asal laser di haluan.
     this.noseTip.position.set(0, 0.05, 1.78);
     this.model.add(this.noseTip);
+
+    // Laras laser di haluan (visual saja — asal tembakan tetap noseTip di
+    // tengah; penyebaran tembakan level 2 urusan Game). Laras digabung
+    // per Group berisi tabung + ujung menyala supaya mudah ditoggle
+    // visibilitasnya: kiri tampil sejak level 1, kanan menyusul di level 2,
+    // sehingga sepasang laras simetris melengkapi upgrade maksimal.
+    // Pangkalnya tertanam di permukaan dome depan (±0,28) dan ujungnya
+    // menonjol ke depan sejauh ~0,5: terbaca jelas dari belakang-depan sub.
+    const laserTipMat = new THREE.MeshStandardMaterial({
+      color: 0xa5f3fc,
+      emissive: 0x67e8f9,
+      emissiveIntensity: 1.6,
+      roughness: 0.4,
+    });
+    const makeLaserBarrel = (x: number): THREE.Group => {
+      const barrel = new THREE.Group();
+      barrel.position.set(x, -0.12, 1.45);
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.5, 12), darkMat);
+      tube.rotation.x = Math.PI / 2;
+      tube.position.z = 0.25;
+      barrel.add(tube);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 10), laserTipMat);
+      tip.position.z = 0.52;
+      barrel.add(tip);
+      return barrel;
+    };
+    this.laserBarrelL = makeLaserBarrel(-0.28);
+    this.laserBarrelR = makeLaserBarrel(0.28);
+    this.model.add(this.laserBarrelL);
+    this.model.add(this.laserBarrelR);
 
     // Lampu sorot haluan.
     const lampMat = new THREE.MeshStandardMaterial({
@@ -315,6 +404,10 @@ export class Submarine {
     this.group.traverse((obj) => {
       obj.frustumCulled = true;
     });
+
+    // Visual upgrade default (food 1 / engine 1 / tanpa laser) supaya model
+    // segar dari konstruktor sudah dalam keadaan konsisten level awal.
+    this.setUpgradeVisuals(1, 1, 0);
   }
 
   get position(): THREE.Vector3 {
@@ -334,6 +427,32 @@ export class Submarine {
   /** Sembunyikan/tampilkan model saja (lampu di group tetap menyala). */
   setVisible(v: boolean): void {
     this.model.visible = v;
+  }
+
+  /**
+   * Terapkan visual level upgrade pada model (dimanggil Game saat beli
+   * upgrade / load save; tidak mengubah gerak maupun asal tembakan):
+   * - foodLevel 1..3: tangki pellet di punggung membesar (0,7/1,05/1,35).
+   * - engineLevel 1..3: hub propeller makin menyala (emissiveIntensity
+   *   0,4/0,9/1,5) dan halo buritan makin pekat & besar.
+   * - laserLevel 0..2: laras kiri tampil sejak level 1; laras kanan
+   *   (kedua) menyusul di level 2.
+   * Nilai di luar rentang di-clamp (non-finite -> level awal), mengikuti
+   * clamp yang sama dengan parser save di types.ts.
+   */
+  setUpgradeVisuals(foodLevel: number, engineLevel: number, laserLevel: number): void {
+    const food = Number.isFinite(foodLevel) ? Math.min(3, Math.max(1, Math.floor(foodLevel))) : 1;
+    const engine = Number.isFinite(engineLevel) ? Math.min(3, Math.max(1, Math.floor(engineLevel))) : 1;
+    const laser = Number.isFinite(laserLevel) ? Math.min(2, Math.max(0, Math.floor(laserLevel))) : 0;
+
+    this.foodTank.scale.setScalar(FOOD_TANK_SCALES[food - 1]);
+
+    this.engineGlowMat.emissiveIntensity = ENGINE_GLOW_INTENSITIES[engine - 1];
+    this.engineHalo.material.opacity = ENGINE_HALO_OPACITIES[engine - 1];
+    this.engineHalo.scale.setScalar(ENGINE_HALO_SCALES[engine - 1]);
+
+    this.laserBarrelL.visible = laser >= 1;
+    this.laserBarrelR.visible = laser >= 2;
   }
 
   update(

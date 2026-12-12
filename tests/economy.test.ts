@@ -15,6 +15,7 @@ import {
   quotaAfterCollect,
   quotaForLevel,
   subSpeed,
+  TANK,
   UPGRADES,
   upgradeCost,
 } from "../src/game/types";
@@ -156,9 +157,9 @@ describe("helper murni tambahan", () => {
   test("clampToTank menahan posisi di dalam tangki", () => {
     const p = new THREE.Vector3(999, -5, 999);
     clampToTank(p, 0.35);
-    expect(p.x).toBeLessThan(30);
+    expect(p.x).toBeLessThan(TANK.halfX);
     expect(p.y).toBeGreaterThanOrEqual(0.35);
-    expect(p.z).toBeLessThan(18);
+    expect(p.z).toBeLessThan(TANK.halfZ);
   });
 
   test("mulberry32 deterministik untuk seed yang sama", () => {

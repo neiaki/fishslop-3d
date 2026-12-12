@@ -7,6 +7,7 @@ interface TouchState {
   down: boolean;
   drop: boolean;
   laser: boolean;
+  boost: boolean;
 }
 
 /**
@@ -25,6 +26,9 @@ export class Input {
   private lockedState = false;
   /** Dimatikan Game saat attract mode (menu) agar input pemain diabaikan. */
   enabled = true;
+  /** Di-set Game saat pointer lock ditolak permanen (fallback drag-mouse):
+   *  klik drop/laser dan wheel zoom tetap hidup tanpa lock. */
+  mouseFallback = false;
 
   /** Bersihkan semua state sesaat (keys, justPressed, held, flag sentuh). */
   private resetTransient(): void {
@@ -45,6 +49,7 @@ export class Input {
     t.down = false;
     t.drop = false;
     t.laser = false;
+    t.boost = false;
   }
 
   /** Di-set oleh HUD dari tombol sentuh di layar. */
@@ -57,6 +62,7 @@ export class Input {
     down: false,
     drop: false,
     laser: false,
+    boost: false,
   };
 
   private dragId: number | null = null;
@@ -96,7 +102,7 @@ export class Input {
     });
 
     canvas.addEventListener("mousedown", (e) => {
-      if (!this.lockedState) return;
+      if (!this.lockedState && !this.mouseFallback) return;
       if (e.button === 0) this.dropHeld = true;
       if (e.button === 2) this.laserHeld = true;
     });
@@ -108,7 +114,7 @@ export class Input {
     canvas.addEventListener(
       "wheel",
       (e) => {
-        if (!this.lockedState) return;
+        if (!this.lockedState && !this.mouseFallback) return;
         e.preventDefault();
         this.wheelSteps += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1);
       },
@@ -122,6 +128,12 @@ export class Input {
       // Jari kedua tidak boleh membajak drag jari pertama.
       if (this.dragId !== null) return;
       this.dragId = e.pointerId;
+      // Tangkap pointer ke canvas: lepas di luar elemen tetap mengakhiri drag.
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Capture tak tersedia di sebagian webview — listener window di bawah tetap membersihkan.
+      }
       this.dragSensitivity = e.pointerType === "mouse" ? 1.4 : 2.2;
       this.lastDragX = e.clientX;
       this.lastDragY = e.clientY;
@@ -138,6 +150,10 @@ export class Input {
     };
     canvas.addEventListener("pointerup", endDrag);
     canvas.addEventListener("pointercancel", endDrag);
+    // Jaring pengaman: lepas di atas HUD/luar canvas juga membersihkan dragId,
+    // supaya pointer berikutnya tidak ditolak guard dragId selamanya.
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
   }
 
   isDown(code: string): boolean {
@@ -156,8 +172,10 @@ export class Input {
   }
 
   consumeLook(out: { dx: number; dy: number }): { dx: number; dy: number } {
-    out.dx = this.lookDX;
-    out.dy = this.lookDY;
+    // Clamp akumulasi: gerak mouse saat RAF beku (tab background/headless)
+    // tidak boleh menjadi lompatan kamera raksasa pada frame resume.
+    out.dx = Math.max(-500, Math.min(500, this.lookDX));
+    out.dy = Math.max(-500, Math.min(500, this.lookDY));
     this.lookDX = 0;
     this.lookDY = 0;
     return out;
@@ -171,7 +189,7 @@ export class Input {
   }
 
   get boosting(): boolean {
-    return this.enabled && (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight"));
+    return this.enabled && (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.touch.boost);
   }
 
   get dropping(): boolean {

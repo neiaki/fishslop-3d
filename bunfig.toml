@@ -1,0 +1,4 @@
+# Bun hanya boleh menemukan test di tests/ — tanpa ini, salinan apa pun di
+# luar tests/ (artefak build, folder bench/) ikut ter-scan `bun test`.
+[test]
+root = "tests"

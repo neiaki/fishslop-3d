@@ -45,6 +45,12 @@ export class RustCore {
   private fishPtr = 0;
   private foodPtr = 0;
   private outPtr = 0;
+  /** Cache view Float32 per buffer WASM: dibuat ulang HANYA bila identitas
+   *  buffer berubah (memory grow = ArrayBuffer baru), jadi aman dari detach. */
+  private viewBuffer: ArrayBuffer | null = null;
+  private fishView: Float32Array | null = null;
+  private foodView: Float32Array | null = null;
+  private outView: Float32Array | null = null;
 
   private constructor(private ex: WasmExports) {}
 
@@ -106,8 +112,14 @@ export class RustCore {
       return false;
     }
     const buf = this.ex.memory.buffer;
-    new Float32Array(buf, this.fishPtr, fishIn.length).set(fishIn);
-    new Float32Array(buf, this.foodPtr, foodsIn.length).set(foodsIn);
+    if (this.viewBuffer !== buf || !this.fishView || !this.foodView || !this.outView) {
+      this.viewBuffer = buf;
+      this.fishView = new Float32Array(buf, this.fishPtr, RUST_MAX_FISH * FISH_STRIDE);
+      this.foodView = new Float32Array(buf, this.foodPtr, RUST_MAX_FOOD * FOOD_STRIDE);
+      this.outView = new Float32Array(buf, this.outPtr, RUST_MAX_FISH * OUT_STRIDE);
+    }
+    this.fishView.set(fishIn);
+    this.foodView.set(foodsIn);
     this.ex.compute_fish_desired(
       this.fishPtr,
       this.foodPtr,
@@ -122,7 +134,10 @@ export class RustCore {
       tankHalfZ,
       tankHeight,
     );
-    out.set(new Float32Array(this.ex.memory.buffer, this.outPtr, nFish * OUT_STRIDE));
+    // Salin manual dari view cache (tanpa subarray/alokasi): outView selalu
+    // mencerminkan buffer terkini karena compute_fish_desired baru saja jalan.
+    const n = nFish * OUT_STRIDE;
+    for (let i = 0; i < n; i++) out[i] = this.outView[i];
     return true;
   }
 }

@@ -2,9 +2,11 @@ import * as THREE from "three";
 
 /** Batas dalam akuarium (setengah ukuran). Lantai di y = 0. */
 export const TANK = {
-  halfX: 30,
-  halfZ: 18,
-  height: 22,
+  // Diperbesar dari 30/18/22 agar ada ruang untuk gua peti di dinding kanan
+  // dan tangki terasa seperti habitat, bukan akuarium meja.
+  halfX: 38,
+  halfZ: 23,
+  height: 26,
 } as const;
 
 /** Bola tabrakan dekorasi (dipakai kamera pull-in, sub, dan ikan). */
@@ -271,9 +273,151 @@ export function dropCooldown(foodLevel: number): number {
   return foodLevel >= 3 ? 0.24 : foodLevel === 2 ? 0.28 : 0.42;
 }
 
-/** Tier nilai coin (0 perak, 1 emas, 2 permata) — sumber tunggal warna & nada. */
+/** Tier nilai coin (0 perak, 1 emas, 2 permata, 3 berlian) — sumber tunggal warna & nada. */
 export function coinTier(value: number): number {
-  return value >= 25 ? 2 : value >= 10 ? 1 : 0;
+  // Am bang berlian 75: angelfish LEGENDARY polos (32×2,5=80) mencapai berlian.
+  return value >= 75 ? 3 : value >= 25 ? 2 : value >= 10 ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------
+// Episode tangki, peristiwa tangki, bonus egg, dan prestasi (ide IDEAS.md)
+// ---------------------------------------------------------------------------
+
+/** Nama tema tangki per episode (10 level); urutan ini sama dengan World.setTheme. */
+export const TANK_THEME_NAMES = ["Hutan Kelp", "Karang Senja", "Gua Biolume", "Istana Dalam"] as const;
+
+/** Indeks tema untuk level tertentu: episode baru tiap 10 level, berputar 4 tema. */
+export function themeIndexForLevel(level: number): number {
+  const lv = Math.min(999, Math.max(1, Math.floor(level) || 1));
+  return Math.floor((lv - 1) / 10) % TANK_THEME_NAMES.length;
+}
+
+export type TankEventId = "bloom" | "redtide" | "current" | "quake";
+
+/** Pilih peristiwa tangki dari nilai acak 0..1 (murni, bisa ditest terpisah). */
+export function tankEventForRand(rand: number): TankEventId {
+  const r = Number.isFinite(rand) ? Math.min(0.999, Math.max(0, rand)) : 0;
+  const ids: TankEventId[] = ["bloom", "redtide", "current", "quake"];
+  return ids[Math.floor(r * ids.length)];
+}
+
+/** Bonus yang bisa dipilih dari layar bonus egg (pecahan egg ×3). */
+export type BonusId = "ultrabait" | "beetoven" | "multishot" | "jackpot";
+
+export const BONUS_DEFS: Record<BonusId, { name: string; desc: string }> = {
+  ultrabait: { name: "Ultrabait ×3", desc: "Pellet emas (Q): ikan yang memakannya langsung naik tahap + coin besar" },
+  beetoven: { name: "Beetoven", desc: "Kuda laut musik: pulsanya membuat ikan di sekitarnya tumbuh" },
+  multishot: { name: "Multishot ×10", desc: "10 tembakan laser berikutnya memberi damage 2×" },
+  jackpot: { name: "Jackpot 750", desc: "Langsung dapat 750 coin" },
+};
+
+/** Acak 3 bonus berbeda; Beetoven dikeluarkan dari pool bila sudah dimiliki. */
+export function pickBonuses(ownBeetoven: boolean, rand: () => number): BonusId[] {
+  const pool: BonusId[] = ["ultrabait", "multishot", "jackpot"];
+  if (!ownBeetoven) pool.push("beetoven");
+  // Fisher-Yates parsial dengan rand terinjeksi (deterministik saat ditest).
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.min(i, Math.floor(rand() * (i + 1)));
+    const tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
+  return pool.slice(0, 3);
+}
+
+/** Isi peti gua bila tahap kedua beruntung. */
+export type ChestRewardId = "gold" | "pearl" | "fragment" | "fish" | "ultrabait" | "jackpot";
+
+interface ChestRoll {
+  opened: boolean;
+  filled: boolean;
+  reward: ChestRewardId | null;
+}
+
+function clamp01(v: number): number {
+  return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5;
+}
+
+/**
+ * Dua tahap peluang peti gua (permintaan pemilik): tahap 1 — peti terbuka
+ * atau hanya berguncang (50/50). Tahap 2 — bila terbuka, berisi atau kosong
+ * (50/50). Isi ditentukan tahap ketiga (tabel hadiah di bawah).
+ */
+export function rollChest(openRand: number, fillRand: number, rewardRand: number): ChestRoll {
+  if (clamp01(openRand) >= 0.5) return { opened: false, filled: false, reward: null };
+  if (clamp01(fillRand) >= 0.5) return { opened: true, filled: false, reward: null };
+  const r = clamp01(rewardRand);
+  const reward: ChestRewardId =
+    r < 0.3 ? "gold" : r < 0.5 ? "pearl" : r < 0.65 ? "fragment" : r < 0.8 ? "fish" : r < 0.9 ? "ultrabait" : "jackpot";
+  return { opened: true, filled: true, reward };
+}
+
+/** Statistik seumur hidup untuk prestasi (persist di save). */
+export interface LifetimeStats {
+  babiesBorn: number;
+  predatorsKilled: number;
+  kingsKilled: number;
+  goldenCaught: number;
+  diamonds: number;
+  eggs: number;
+  ultrabaitEaten: number;
+  krakenEscapes: number;
+  prestiges: number;
+  chestsOpened: number;
+  chestsLooted: number;
+}
+
+export function defaultStats(): LifetimeStats {
+  return {
+    babiesBorn: 0,
+    predatorsKilled: 0,
+    kingsKilled: 0,
+    goldenCaught: 0,
+    diamonds: 0,
+    eggs: 0,
+    ultrabaitEaten: 0,
+    krakenEscapes: 0,
+    prestiges: 0,
+    chestsOpened: 0,
+    chestsLooted: 0,
+  };
+}
+
+interface AchievementDef {
+  id: string;
+  name: string;
+  desc: string;
+  stat: keyof LifetimeStats;
+  threshold: number;
+}
+
+export const ACHIEVEMENTS: AchievementDef[] = [
+  { id: "first-baby", name: "Kelahiran Pertama", desc: "Ikanmu melahirkan bayi pertamanya", stat: "babiesBorn", threshold: 1 },
+  { id: "baby-25", name: "Keluarga Besar", desc: "25 bayi ikan lahir", stat: "babiesBorn", threshold: 25 },
+  { id: "baby-100", name: "Tangki Bersalin", desc: "100 bayi ikan lahir", stat: "babiesBorn", threshold: 100 },
+  { id: "first-kill", name: "Pemburu Predator", desc: "Kalahkan predator pertamamu", stat: "predatorsKilled", threshold: 1 },
+  { id: "kills-10", name: "Predator Scourge", desc: "10 predator dikalahkan", stat: "predatorsKilled", threshold: 10 },
+  { id: "king-slayer", name: "Penumbang Raja", desc: "Kalahkan King Gloop", stat: "kingsKilled", threshold: 1 },
+  { id: "golden-1", name: "Sentuhan Emas", desc: "Tangap Guppy Emas pertamamu", stat: "goldenCaught", threshold: 1 },
+  { id: "diamond-1", name: "Berlian Pertama", desc: "Kumpulkan coin berlian", stat: "diamonds", threshold: 1 },
+  { id: "diamond-10", name: "Kolektor Berlian", desc: "10 coin berlian terkumpul", stat: "diamonds", threshold: 10 },
+  { id: "eggs-5", name: "Pemecah Egg", desc: "Naik 5 level", stat: "eggs", threshold: 5 },
+  { id: "eggs-25", name: "Veteran Tangki", desc: "Naik 25 level", stat: "eggs", threshold: 25 },
+  { id: "ultra-1", name: "Cicipan Legendaris", desc: "Ikan memakan Ultrabait", stat: "ultrabaitEaten", threshold: 1 },
+  { id: "kraken-1", name: "Lolos dari Kraken", desc: "Lolos dari cengkeraman kraken", stat: "krakenEscapes", threshold: 1 },
+  { id: "prestige-1", name: "Kelahiran Kembali", desc: "Lakukan Prestige pertamamu", stat: "prestiges", threshold: 1 },
+  { id: "chest-1", name: "Pembuka Peti", desc: "Peti gua terbuka untuk pertama kalinya", stat: "chestsOpened", threshold: 1 },
+  { id: "chest-loot-5", name: "Pemburu Karun", desc: "5 kali peti gua terisi hadiah", stat: "chestsLooted", threshold: 5 },
+];
+
+/** ID prestasi yang baru terbuka dari statistik & daftar yang sudah dimiliki (murni). */
+export function achievementsToUnlock(stats: LifetimeStats, unlocked: readonly string[]): string[] {
+  const owned = new Set(unlocked);
+  const out: string[] = [];
+  for (const a of ACHIEVEMENTS) {
+    if (!owned.has(a.id) && stats[a.stat] >= a.threshold) out.push(a.id);
+  }
+  return out;
 }
 
 /** Level maksimum tiap upgrade (dipakai internal oleh upgradeCost). */
@@ -322,10 +466,34 @@ interface ParsedSave {
   foodLevel: number;
   engineLevel: number;
   laserLevel: number;
-  fish: Array<{ kind: FishKindId; eaten: number }>;
+  fish: Array<{ kind: FishKindId; eaten: number; mutant: number }>;
   /** true bila field ada; false untuk save kosong yang sah (tanpa ikan). */
   fishFieldValid: boolean;
   eggReady: boolean;
+  /** Pecahan egg menuju bonus (0–2; nilai 3 berarti bonus siap dibuka Game). */
+  eggFragments: number;
+  beetoven: boolean;
+  ultrabait: number;
+  multishotCharges: number;
+  stats: LifetimeStats;
+  achievements: string[];
+  prestigeCount: number;
+  /** Level King Gloop terakhir yang dikalahkan (anti-farm reload). */
+  kingDefeatedLevel: number;
+  /** Indeks ikan favorit pada array fish tersimpan, -1 = tidak ada. */
+  favoriteIndex: number;
+  /** Pilihan bonus yang belum dipilih (persist anti-reroll), null bila tidak ada. */
+  bonusChoices: BonusId[] | null;
+}
+
+function sanitizeStats(v: unknown): LifetimeStats {
+  const s = defaultStats();
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return s;
+  const r = v as Record<string, unknown>;
+  (Object.keys(s) as Array<keyof LifetimeStats>).forEach((k) => {
+    s[k] = Math.min(1_000_000_000, Math.max(0, finiteInt(r[k], 0)));
+  });
+  return s;
 }
 
 function finiteInt(v: unknown, fallback: number): number {
@@ -369,7 +537,13 @@ export function parseSaveData(raw: string | null): ParsedSave | null {
       if (kind !== "guppy" && kind !== "tetra" && kind !== "angel") continue;
       const eatenRaw =
         entry && typeof entry === "object" ? finiteInt((entry as { eaten?: unknown }).eaten, 0) : 0;
-      fish.push({ kind, eaten: Math.min(9999, Math.max(0, eatenRaw)) });
+      const mutantRaw =
+        entry && typeof entry === "object" ? finiteInt((entry as { mutant?: unknown }).mutant, 0) : 0;
+      fish.push({
+        kind,
+        eaten: Math.min(9999, Math.max(0, eatenRaw)),
+        mutant: Math.min(2, Math.max(0, mutantRaw)),
+      });
       if (fish.length >= MAX_FISH_COUNT) break;
     }
   }
@@ -386,6 +560,39 @@ export function parseSaveData(raw: string | null): ParsedSave | null {
     // Egg dipulihkan bila tersimpan true (ketat) ATAU kuota sudah penuh
     // (migrasi save lama tanpa field eggReady).
     eggReady: d.eggReady === true || quotaCur >= quotaNeed,
+    // Fitur pasca-panel: semua disanitasi per-field, default aman untuk save lama.
+    eggFragments: Math.min(3, Math.max(0, finiteInt(d.eggFragments, 0))),
+    beetoven: d.beetoven === true,
+    ultrabait: Math.min(30, Math.max(0, finiteInt(d.ultrabait, 0))),
+    multishotCharges: Math.min(30, Math.max(0, finiteInt(d.multishotCharges, 0))),
+    stats: sanitizeStats(d.stats),
+    achievements: Array.isArray(d.achievements)
+      ? [...new Set((d.achievements as unknown[]).filter(
+          (a): a is string => typeof a === "string" && ACHIEVEMENTS.some((def) => def.id === a),
+        ))]
+      : [],
+    prestigeCount: Math.min(50, Math.max(0, finiteInt(d.prestigeCount, 0))),
+    // Save lama tanpa field anti-farm: anggap King level ini sudah pernah
+    // dikalahkan bila tepat berada di kelipatan 10 (tidak memberi King gratis kedua).
+    kingDefeatedLevel: Math.min(
+      999,
+      Math.max(0, finiteInt(d.kingDefeatedLevel, level % 10 === 0 ? level : 0)),
+    ),
+    bonusChoices: (() => {
+      if (!Array.isArray(d.bonusChoices)) return null;
+      const valid: BonusId[] = [];
+      for (const c of d.bonusChoices as unknown[]) {
+        if (
+          (c === "ultrabait" || c === "beetoven" || c === "multishot" || c === "jackpot") &&
+          !valid.includes(c)
+        ) {
+          valid.push(c);
+        }
+        if (valid.length >= 3) break;
+      }
+      return valid.length > 0 ? valid : null;
+    })(),
+    favoriteIndex: Math.min(MAX_FISH_COUNT - 1, Math.max(-1, finiteInt(d.favoriteIndex, -1))),
     // Wadsworth kini bawaan permanen (tidak pernah dicabut), jadi nilai tersimpan
     // lama apa pun dimigrasi menjadi dimiliki — field tetap ditulis save() untuk
     // kompatibilitas pembaca lama dan kemungkinan fitur masa depan.
@@ -402,6 +609,8 @@ export interface FoodItem {
   active: boolean;
   /** Gigitan yang diberikan ke ikan yang memakannya. */
   bites: number;
+  /** True untuk Ultrabait: satu gigitan besar (bites 8) + coin bonus dari Fish. */
+  ultra?: boolean;
 }
 
 export interface CoinItem {

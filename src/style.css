@@ -122,6 +122,21 @@ body {
   line-height: 1;
 }
 
+/* Hierarki topbar: coin adalah sumber daya utama, jadi paling menonjol;
+   kuota (progres level) diberi ruang tumbuh lebih besar dari stat lain. */
+.stat.coins {
+  border-color: rgba(251, 191, 36, 0.65);
+  border-top-color: rgba(253, 230, 138, 0.8);
+}
+
+.stat.coins .value {
+  font-size: 21px;
+}
+
+.stat.quota {
+  flex: 1 1 170px;
+}
+
 .coin-icon {
   width: 20px;
   height: 20px;
@@ -168,7 +183,7 @@ body {
 }
 
 .quota-bar {
-  height: 8px;
+  height: 10px;
   border-radius: 999px;
   background: rgba(125, 211, 252, 0.2);
   overflow: hidden;
@@ -214,7 +229,7 @@ body {
 }
 
 .foodcd-bar {
-  height: 8px;
+  height: 10px;
   border-radius: 999px;
   background: rgba(253, 230, 138, 0.18);
   overflow: hidden;
@@ -227,11 +242,24 @@ body {
   transition: width 0.06s linear;
 }
 
+/* Makanan siap (kelas .ready di-toggle Hud.update saat foodPct penuh):
+   glow emas statis, tanpa animasi agar tidak mengganggu keterbacaan. */
+.foodcd.ready .foodcd-bar {
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.55);
+}
+
+.foodcd.ready .foodcd-fill {
+  background: linear-gradient(90deg, #f59e0b, var(--gold));
+  box-shadow: inset 0 0 6px rgba(253, 230, 138, 0.85);
+}
+
 .hud-actions {
   position: absolute;
   top: max(10px, env(safe-area-inset-top));
   right: max(10px, env(safe-area-inset-right));
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
   z-index: 5;
 }
@@ -284,6 +312,22 @@ body {
   pointer-events: auto;
   max-height: calc(100dvh - 150px);
   overflow-y: auto;
+  /* Scrollbar tipis agar daftar panjang tidak mendominasi panel kecil. */
+  scrollbar-width: thin;
+  scrollbar-color: rgba(34, 211, 238, 0.55) rgba(2, 12, 20, 0.35);
+}
+
+.shop::-webkit-scrollbar {
+  width: 6px;
+}
+
+.shop::-webkit-scrollbar-thumb {
+  background: rgba(34, 211, 238, 0.55);
+  border-radius: 999px;
+}
+
+.shop::-webkit-scrollbar-track {
+  background: rgba(2, 12, 20, 0.35);
 }
 
 .shop h2 {
@@ -292,6 +336,24 @@ body {
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: #7dd3fc;
+}
+
+/* Subjudul grup (Ikan/Upgrade/Partner) di dalam tiap kontainer grup. */
+.shop-group-title {
+  margin: 2px 4px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+}
+
+/* Garis pemisah antar grup selain subjudul, agar batas grup tetap terbaca. */
+#shopUpgrades,
+#shopPet {
+  border-top: 1px solid rgba(103, 232, 249, 0.25);
+  margin-top: 10px;
+  padding-top: 10px;
 }
 
 .shop-item {
@@ -321,6 +383,9 @@ body {
 }
 
 .shop-item:disabled {
+  /* Bentuk putus-putus membedakan status nonaktif secara visual,
+     bukan hanya dari warna/opacity. */
+  border-style: dashed;
   cursor: not-allowed;
 }
 
@@ -344,29 +409,85 @@ body {
   color: #a5f3fc;
 }
 
+/* Badge jumlah ikan yang sudah dimiliki (teks diisi Hud.update). */
+.shop-item .owned {
+  display: inline-block;
+  background: rgba(34, 211, 238, 0.18);
+  border: 1px solid rgba(34, 211, 238, 0.5);
+  border-radius: 999px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #a5f3fc;
+}
+
+.shop-item .owned:empty {
+  display: none;
+}
+
+/* Harga sebagai pill kontras tinggi di kanan bawah kartu (kartu adalah
+   flex column, jadi align-self memindahkannya ke tepi kanan). */
 .shop-item .cost {
+  align-self: flex-end;
+  margin-top: 2px;
+  background: rgba(2, 12, 20, 0.55);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+/* Alasan tak mampu ("Kurang N") di bawah pill harga; kosong = tak tampil. */
+.shop-item .need {
+  align-self: flex-end;
+  background: rgba(248, 113, 113, 0.16);
+  border-radius: 999px;
+  padding: 1px 7px;
   font-size: 12px;
   font-weight: 700;
-  color: var(--gold);
+  color: #fecaca;
+}
+
+.shop-item .need:empty {
+  display: none;
 }
 
 .shop-item.maxed .cost {
   color: #6ee7b7;
 }
 
-/* Item yang bisa dibeli (coin cukup) — glow tepi emas lembut dari Hud.ts. */
+/* Aksen rarity per tier ikan (data-tier dari Hud.ts): batang kiri 3px.
+   Aturan ini sengaja SEBELUM .affordable agar affordable yang menang saat
+   keduanya berlaku — batang emas menandakan "bisa dibeli sekarang". */
+.shop-item[data-tier="guppy"] {
+  box-shadow: inset 3px 0 0 rgba(148, 163, 184, 0.55);
+}
+
+.shop-item[data-tier="tetra"] {
+  box-shadow: inset 3px 0 0 #a78bfa;
+}
+
+.shop-item[data-tier="angel"] {
+  box-shadow: inset 3px 0 0 #fbbf24;
+}
+
+/* Item yang bisa dibeli (coin cukup) — glow tepi emas lembut dari Hud.ts,
+   plus batang kiri emas inset sebagai penanda bentuk (bukan warna saja). */
 .shop-item.affordable {
   border-color: rgba(251, 191, 36, 0.65);
   border-top-color: rgba(253, 230, 138, 0.75);
   background: linear-gradient(180deg, rgba(120, 83, 9, 0.38), rgba(14, 90, 116, 0.45));
-  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.22), 0 0 12px rgba(251, 191, 36, 0.2),
-    inset 0 1px 0 rgba(253, 230, 138, 0.18);
+  box-shadow: inset 3px 0 0 var(--gold), 0 0 0 1px rgba(251, 191, 36, 0.22),
+    0 0 12px rgba(251, 191, 36, 0.2), inset 0 1px 0 rgba(253, 230, 138, 0.18);
 }
 
 .shop-item.affordable:hover:not(:disabled) {
   border-color: var(--gold);
-  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.4), 0 0 16px rgba(251, 191, 36, 0.32),
-    inset 0 1px 0 rgba(253, 230, 138, 0.22);
+  box-shadow: inset 3px 0 0 var(--gold), 0 0 0 1px rgba(251, 191, 36, 0.4),
+    0 0 16px rgba(251, 191, 36, 0.32), inset 0 1px 0 rgba(253, 230, 138, 0.22);
 }
 
 /* Banner tengah atas */
@@ -387,7 +508,7 @@ body {
   opacity: 0;
   transition: opacity 0.3s ease, transform 0.3s ease;
   pointer-events: none;
-  max-width: 90vw;
+  max-width: min(90vw, 520px);
 }
 
 .banner.show {
@@ -461,7 +582,7 @@ body.locked .crosshair {
 
 .touch-cluster.actions {
   grid-template-columns: 64px;
-  grid-template-rows: repeat(2, 52px);
+  grid-template-rows: repeat(3, 52px);
   justify-items: stretch;
 }
 
@@ -498,9 +619,17 @@ body.locked .crosshair {
     display: flex;
   }
 
+  /* Hint keyboard tidak relevan di perangkat sentuh: kartu shop memakai
+     kbd angka, tombol aksi memakai span.key-hint. */
+  .shop-item kbd,
+  .key-hint {
+    display: none;
+  }
+
   .shop {
     width: 196px;
-    bottom: calc(150px + env(safe-area-inset-bottom));
+    /* Klaster sentuh kini 3 baris (DROP/LASER/BOOST): shop berhenti di atasnya. */
+    bottom: calc(205px + env(safe-area-inset-bottom));
     /* Sisakan ruang atas untuk hud-actions di layar pendek (landscape HP);
        safe-top dikurangi di sini agar tepi atas selalu 65px dari atas layar. */
     max-height: calc(100dvh - 215px - env(safe-area-inset-bottom));
@@ -593,16 +722,39 @@ body.locked .crosshair {
 
 /* Layar sempit (<480px): topbar di bawah hud-actions, cluster sentuh 48px muat 320px. */
 @media (max-width: 480px) {
-  .topbar {
-    top: max(62px, calc(env(safe-area-inset-top) + 54px));
+  /* Geometri vertikal (topbar/banner/egg-dir/shop) diatur blok ≤480px kedua
+     di bawah yang mengizinkan hud-actions dua baris — deklarasi top/flex-wrap
+     di blok ini sengaja tidak ada agar tidak mati tertimpa. */
+  .hud-actions {
+    gap: 4px;
   }
 
+  .hud-actions .icon-btn {
+    font-size: 10.5px;
+    padding: 0 6px;
+    white-space: nowrap;
+  }
+
+  /* Banner ditambatkan kiri (bukan tengah) selebar ruang di samping shop,
+     supaya teksnya tidak pernah tertutup panel shop di layar sempit. */
   .banner {
-    top: 158px;
+    left: 8px;
+    transform: none;
+    /* Lebar tepat di sisa ruang kiri shop (58vw) — tidak pernah menutupinya. */
+    max-width: calc(100vw - min(196px, 58vw) - 24px);
+    z-index: 8;
+  }
+
+  .banner.show {
+    transform: none;
   }
 
   .egg-dir {
-    top: 240px;
+    /* Posisi vertikal diatur blok geometri ≤480px kedua; di sini hanya
+       sisi kiri + di atas banner agar panah egg tetap terbaca. */
+    left: 8px;
+    transform: none;
+    z-index: 9;
   }
 
   .quota {
@@ -629,8 +781,87 @@ body.locked .crosshair {
     grid-template-rows: repeat(2, 48px);
   }
 
+  /* Klaster aksi kini DROP/LASER/BOOST tiga baris. */
+  .touch-cluster.actions {
+    grid-template-rows: repeat(3, 48px);
+  }
+
   .shop {
     width: min(196px, 58vw);
+    /* max-height diatur blok geometri ≤480px kedua (mulai di bawah topbar
+       dua baris, termasuk safe-area atas untuk perangkat ber-notch). */
+  }
+
+  /* Di atas shop: gauge baris-2 topbar tetap terbaca penuh walau shop
+     bergerak naik di viewport sangat pendek (split-screen). */
+  .topbar {
+    z-index: 6;
+  }
+}
+
+/* Layar sempit (≤480px): tombol kondisional (Ambil Egg / PRESTIGE) boleh
+   membuat baris aksi menjadi DUA baris — seluruh geometri di bawahnya
+   (topbar, banner, egg-dir, shop) digeser konsisten agar tidak ada yang
+   saling menimpa, alih-alih satu baris yang meluap keluar layar kiri.
+   Berlaku untuk seluruh pita <480px (bukan hanya ≤400px) supaya lebar
+   401–480px dengan tombol kondisional juga aman. */
+@media (max-width: 480px) {
+  .hud-actions {
+    flex-wrap: wrap;
+    right: max(6px, env(safe-area-inset-right));
+  }
+
+  .topbar {
+    top: max(112px, calc(env(safe-area-inset-top) + 104px));
+  }
+
+  .banner {
+    top: calc(max(112px, env(safe-area-inset-top) + 104px) + 92px);
+  }
+
+  .egg-dir {
+    /* Di bawah banner terpanjang di lebar ini (banner sempit bisa 188px
+       di 320px), tetap di atasnya lewat z-index dari blok <480; clamp
+       min() menjaga pil tetap di dalam viewport pada layar sangat pendek. */
+    top: min(
+      calc(max(112px, env(safe-area-inset-top) + 104px) + 300px),
+      calc(100dvh - 52px)
+    );
+  }
+
+  #photoBtn {
+    min-width: 44px;
+  }
+
+  .shop {
+    max-height: max(120px, calc(100dvh - 430px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  }
+}
+
+/* Banner ≤400px: padding & font diperkecil agar kata terpanjang muat di
+   max-width sempit (min-content tidak meluap menimpa tepi kiri shop).
+   Di 401–480px font banner tetap ukuran penuh dari aturan dasar. */
+@media (max-width: 400px) {
+  .banner {
+    padding: 8px 12px;
+  }
+
+  .banner .main {
+    font-size: 15px;
+  }
+
+  .banner .sub {
+    font-size: 11px;
+  }
+}
+
+/* Viewport pendek ≤523px (split-screen potret): shop selalu mulai tepat di
+   bawah topbar dua baris (bawah topbar = safeTop+191; rumus ini memberi
+   atas shop = safeTop+199) — tidak ada konten shop yang tertutup pill
+   topbar di tinggi berapa pun; panelnya tetap bisa di-scroll. */
+@media (max-width: 480px) and (max-height: 523px) {
+  .shop {
+    max-height: calc(100dvh - 404px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   }
 }
 
@@ -657,8 +888,9 @@ body.locked .crosshair {
     font-size: 13px;
   }
 
-  .shop-item .desc,
-  .shop-item .cost {
+  /* .cost sengaja tidak dikompresi: pill harga tetap 15px dari aturan dasar
+     agar tetap menjadi elemen paling terbaca di mode pendek ini. */
+  .shop-item .desc {
     font-size: 12px;
   }
 }
@@ -760,4 +992,172 @@ button:focus-visible {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001s !important;
   }
+}
+
+/* ------------------------------------------------ Bonus egg & mode foto
+   Ditambahkan di akhir agar posisi banner/egg-dir <480px di atas tidak
+   berubah. z-index bonus 40: di dalam #hud (z-index 5 global) ini di atas
+   shop/topbar/hud-actions lokal (maks. 5). */
+
+/* Modal pilihan bonus: latar gelap transparan, kartu di tengah layar. */
+.bonus-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(2, 12, 20, 0.72);
+  backdrop-filter: blur(3px);
+  /* #hud pointer-events:none; modal harus bisa menerima klik sendiri. */
+  pointer-events: auto;
+}
+
+/* Menang atas display:grid di atas: tanpa ini modal hidden tetap terlihat. */
+.bonus-overlay[hidden] {
+  display: none;
+}
+
+.bonus-panel {
+  width: min(720px, 100%);
+  text-align: center;
+  background: linear-gradient(180deg, rgba(10, 54, 74, 0.95), rgba(4, 32, 46, 0.92));
+  border: 2px solid var(--gold);
+  border-radius: 20px;
+  padding: 22px 22px 18px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55), 0 0 24px rgba(251, 191, 36, 0.35);
+}
+
+.bonus-panel h2 {
+  margin: 0 0 6px;
+  font-size: 24px;
+  color: var(--gold);
+}
+
+.bonus-panel p {
+  margin: 0 0 14px;
+  font-size: 14px;
+  color: #bae6fd;
+}
+
+.bonus-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.bonus-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 64px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--panel-border);
+  border-top-color: rgba(186, 230, 253, 0.38);
+  background: linear-gradient(180deg, rgba(12, 58, 80, 0.74), rgba(4, 32, 46, 0.66));
+  color: #e0f2fe;
+  font-family: inherit;
+  box-shadow: var(--panel-shadow);
+}
+
+.bonus-card:hover {
+  border-color: var(--gold);
+}
+
+.bonus-card-name {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.bonus-card-desc {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #7dd3fc;
+}
+
+@media (max-width: 640px) {
+  .bonus-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Tombol aksi baru di topbar: Prestige aksen emas, Ultrabait redup saat habis
+   (disabled di-set Hud.update bila jumlahnya 0). */
+.prestige-btn {
+  background: linear-gradient(180deg, #f59e0b, #b45309);
+  border-color: var(--gold);
+  color: #451a03;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+/* Klik pertama Prestige mempersenjatai: tombol berubah jadi peringatan merah. */
+.prestige-btn.armed {
+  background: linear-gradient(180deg, #ef4444, #991b1b);
+  border-color: #fecaca;
+  color: #fff5f5;
+}
+
+/* Ikan favorit sedang aktif: tombol Favorit menyala emas. */
+.icon-btn.favorite-on {
+  border-color: var(--gold);
+  color: var(--gold);
+  box-shadow: inset 0 0 0 1px var(--gold), var(--panel-shadow);
+}
+
+.icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Mode foto: sembunyikan chrome HUD agar tangki bersih untuk screenshot —
+   KECUALI tombol Foto sendiri sebagai jalan keluar (terutama di sentuh,
+   di mana tombol H tidak ada): tanpa ini mode foto adalah jebakan UI. */
+#hud.photo-mode .topbar,
+#hud.photo-mode .shop,
+#hud.photo-mode .touch-controls,
+#hud.photo-mode .crosshair,
+#hud.photo-mode .egg-dir,
+#hud.photo-mode .banner {
+  display: none !important;
+}
+
+#hud.photo-mode .hud-actions > *:not(#photoBtn) {
+  display: none !important;
+}
+
+/* Daftar prestasi di overlay awal (diisi main.ts dari ACHIEVEMENTS). */
+.achievements-box {
+  margin-top: 18px;
+  text-align: left;
+  background: rgba(4, 32, 46, 0.72);
+  border: 1px solid var(--panel-border);
+  border-radius: 16px;
+  padding: 14px 16px;
+}
+
+.achievements-box h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+}
+
+#achievementsList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+#achievementsList li.locked {
+  opacity: 0.5;
 }

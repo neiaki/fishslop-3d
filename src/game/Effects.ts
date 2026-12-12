@@ -9,6 +9,10 @@ interface Pellet extends FoodItem {
   seed: number;
   baseScale: number;
   age: number;
+  // Ultrabait: field opsional yang sama dengan FoodItem dari types.ts.
+  // Dideklarasikan di sini juga supaya file ini tetap kompilasi sebelum
+  // types.ts menambahkannya — deklarasi identik tidak bentrok dengan induk.
+  ultra?: boolean;
 }
 
 interface Coin extends CoinItem {
@@ -67,6 +71,16 @@ export class Effects {
   private beamMatCore: THREE.MeshBasicMaterial;
   private beamMatGlow: THREE.MeshBasicMaterial;
   private beamLife = 0;
+  // Umur penuh beam saat terakhir ditembak (laser 0,09 dtk, zap 0,18 dtk):
+  // fade di update() membagi sisa umur dengan ini, bukan konstanta laser.
+  private beamMaxLife = 0.09;
+  // Material pellet disimpan sebagai field supaya spawn bisa menukar
+  // material per-mesh (biasa vs ultrabait emas) tanpa alokasi material baru.
+  private pelletMat: THREE.MeshStandardMaterial;
+  private ultraPelletMat: THREE.MeshStandardMaterial;
+  // Arus tangki horizontal (-1..1) dari setCurrent(); hanya pellet yang
+  // belum rest yang terdorong — lihat cabang update pellet.
+  private currentX = 0;
   private tmpDir = new THREE.Vector3();
   private tmpQ = new THREE.Quaternion();
   private readonly beamUp = new THREE.Vector3(0, 1, 0);
@@ -74,9 +88,18 @@ export class Effects {
   constructor(scene: THREE.Scene) {
     // --- Pool pellet makanan ---
     const pelletGeo = new THREE.SphereGeometry(0.17, 10, 8);
-    const pelletMat = new THREE.MeshStandardMaterial({ color: 0xd9b380, roughness: 0.85 });
+    this.pelletMat = new THREE.MeshStandardMaterial({ color: 0xd9b380, roughness: 0.85 });
+    // Ultrabait: material emas menyala terpisah, ditukar per-mesh saat spawn
+    // supaya pellet lain tetap matte seperti sebelumnya.
+    this.ultraPelletMat = new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      roughness: 0.35,
+      metalness: 0.25,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.8,
+    });
     for (let i = 0; i < MAX_FOOD_COUNT; i++) {
-      const mesh = new THREE.Mesh(pelletGeo, pelletMat);
+      const mesh = new THREE.Mesh(pelletGeo, this.pelletMat);
       mesh.visible = false;
       scene.add(mesh);
       this.pellets.push({
@@ -90,6 +113,7 @@ export class Effects {
         seed: Math.random() * Math.PI * 2,
         baseScale: 1,
         age: 0,
+        ultra: false,
       });
     }
 
@@ -208,12 +232,27 @@ export class Effects {
     return this.coins;
   }
 
-  spawnPellet(pos: THREE.Vector3, vel: THREE.Vector3, bites: number, scale: number): void {
-    let p = this.pellets.find((x) => !x.active);
+  /**
+   * Arus tangki horizontal (-1..1): nilai selain finite (NaN/inf dari
+   * pemanggil) direset ke 0 supaya posisi pellet tidak ikut rusak.
+   */
+  setCurrent(x: number): void {
+    this.currentX = Number.isFinite(x) ? Math.min(1, Math.max(-1, x)) : 0;
+  }
+
+  spawnPellet(pos: THREE.Vector3, vel: THREE.Vector3, bites: number, scale: number, ultra = false): void {
+    let p: Pellet | undefined;
+    for (const x of this.pellets) {
+      if (!x.active) {
+        p = x;
+        break;
+      }
+    }
     if (!p) {
       // Pool penuh: daur ulang pellet tertua (termasuk yang masih tenggelam),
       // jangan gagal senyap — tangki tinggi membuat jendela tenggelam panjang.
-      p = this.pellets.reduce((a, b) => (a.age >= b.age ? a : b));
+      p = this.pellets[0];
+      for (const x of this.pellets) if (x.age > p.age) p = x;
     }
     p.active = true;
     p.age = 0;
@@ -221,6 +260,11 @@ export class Effects {
     p.restT = 0;
     p.bites = bites;
     p.baseScale = scale;
+    // Reset material & ultra di titik spawn tunggal ini: jalur slot bebas
+    // maupun daur-ulang pellet tertua sama-sama melewatinya, jadi pellet
+    // hasil daur ulang tidak pernah membawa material emas dari pemilik lama.
+    p.ultra = ultra;
+    p.mesh.material = ultra ? this.ultraPelletMat : this.pelletMat;
     p.mesh.scale.setScalar(scale);
     p.mesh.position.copy(pos);
     p.vel.copy(vel);
@@ -228,11 +272,18 @@ export class Effects {
   }
 
   spawnCoin(pos: THREE.Vector3, value: number): void {
-    let c = this.coins.find((x) => !x.active);
+    let c: Coin | undefined;
+    for (const x of this.coins) {
+      if (!x.active) {
+        c = x;
+        break;
+      }
+    }
     if (!c) {
       // Pool penuh: daur ulang coin tertua (termasuk yang masih tenggelam),
       // jangan hilang senyap.
-      c = this.coins.reduce((a, b) => (a.age >= b.age ? a : b));
+      c = this.coins[0];
+      for (const x of this.coins) if (x.age > c.age) c = x;
     }
     c.active = true;
     c.age = 0;
@@ -243,8 +294,17 @@ export class Effects {
     c.mesh.rotation.set(0, 0, 0);
     // Warna & intensitas emissive per tier nilai (coinTier sumber tunggal):
     // emissive cukup membuat wajah coin tetap terbaca sebagai emas/perak.
-    const tier = coinTier(value);
-    if (tier >= 2) {
+    // Tier di-clamp 0..3 dan cabang berlian (3) dicek PALING AWAL supaya
+    // tidak tertelan cabang tier >= 2 di bawahnya.
+    const tier = Math.min(3, Math.max(0, coinTier(value)));
+    if (tier >= 3) {
+      // Berlian (value >= 150): putih-biru menyala, sedikit lebih besar
+      // dari permata supaya langsung terbaca sebagai tier tertinggi.
+      c.mat.color.set(0xe0f2fe);
+      c.mat.emissive.set(0x7dd3fc);
+      c.mat.emissiveIntensity = 1.6;
+      c.baseScale = 1.55;
+    } else if (tier >= 2) {
       c.mat.color.set(0xc084fc);
       c.mat.emissive.set(0x7e22ce);
       c.mat.emissiveIntensity = 0.9;
@@ -266,22 +326,72 @@ export class Effects {
     c.mesh.visible = true;
   }
 
+  /** Kosongkan semua pool sesaat (dipakai Prestige: run baru mulai bersih). */
+  clearTransient(): void {
+    for (const p of this.pellets) {
+      p.active = false;
+      p.mesh.visible = false;
+    }
+    for (const c of this.coins) {
+      c.active = false;
+      c.mesh.visible = false;
+    }
+    for (const b of this.bursts) {
+      b.active = false;
+      b.points.visible = false;
+    }
+    for (const r of this.ripples) {
+      r.active = false;
+      r.mesh.visible = false;
+    }
+    this.beamLife = 0;
+    this.beamCore.visible = false;
+    this.beamGlow.visible = false;
+    this.currentX = 0;
+  }
+
   showLaser(from: THREE.Vector3, to: THREE.Vector3, color = 0xa5f3fc): void {
-    this.tmpDir.copy(to).sub(from);
-    const len = Math.max(0.1, this.tmpDir.length());
-    this.tmpDir.normalize();
-    this.tmpQ.setFromUnitVectors(this.beamUp, this.tmpDir);
     // Flicker energi: radius inti & glow berdenyut acak kecil tiap tembakan
     // (showLaser dipanggil tiap frame saat menembak) agar beam tidak datar.
     const coreFlicker = 0.82 + Math.random() * 0.36;
     const glowFlicker = 0.85 + Math.random() * 0.3;
-    this.applyBeam(this.beamCore, from, len, 0.045 * coreFlicker);
-    this.applyBeam(this.beamGlow, from, len, 0.13 * glowFlicker);
+    this.showBeam(from, to, color, 0.09, 0.045 * coreFlicker, 0.13 * glowFlicker);
+  }
+
+  /**
+   * Garis petir sesaat untuk ikan psikis: memakai beam laser yang sama
+   * (geometri, material, dan fade yang sama) dengan umur 0,18 dtk dan
+   * radius lebih tipis. Karena beam-nya tunggal, zap menimpa laser bila
+   * keduanya ditembak pada frame yang sama — laser dipanggil ulang tiap
+   * frame saat menembak, jadi konfliknya hanya seframe.
+   */
+  zap(from: THREE.Vector3, to: THREE.Vector3, colorHex: number): void {
+    this.showBeam(from, to, colorHex, 0.18, 0.022, 0.06);
+  }
+
+  // Inti bersama showLaser & zap: arahkan beam existing ke from->to.
+  // Umur & radius diteruskan supaya laser tetap berkedip 0,09 dtk,
+  // sedangkan zap tipis bertahan 0,18 dtk tanpa alokasi mesh/material.
+  private showBeam(
+    from: THREE.Vector3,
+    to: THREE.Vector3,
+    color: number,
+    life: number,
+    coreRadius: number,
+    glowRadius: number,
+  ): void {
+    this.tmpDir.copy(to).sub(from);
+    const len = Math.max(0.1, this.tmpDir.length());
+    this.tmpDir.normalize();
+    this.tmpQ.setFromUnitVectors(this.beamUp, this.tmpDir);
+    this.applyBeam(this.beamCore, from, len, coreRadius);
+    this.applyBeam(this.beamGlow, from, len, glowRadius);
     this.beamMatCore.color.set(color);
     this.beamMatGlow.color.set(color);
     this.beamMatCore.opacity = 0.95;
     this.beamMatGlow.opacity = 0.35;
-    this.beamLife = 0.09;
+    this.beamLife = life;
+    this.beamMaxLife = life;
   }
 
   private applyBeam(mesh: THREE.Mesh, from: THREE.Vector3, len: number, radius: number): void {
@@ -293,10 +403,17 @@ export class Effects {
 
   burst(pos: THREE.Vector3, color: number, count = 16, speed = 3, life = 0.55, size = 0.16): void {
     const n = Math.max(1, Math.min(BURST_PARTICLES, count));
-    let slot = this.bursts.find((b) => !b.active);
+    let slot: Burst | undefined;
+    for (const b of this.bursts) {
+      if (!b.active) {
+        slot = b;
+        break;
+      }
+    }
     if (!slot) {
       // Semua sibuk: timpa slot yang umur sisanya paling kecil.
-      slot = this.bursts.reduce((a, b) => (a.life / a.maxLife < b.life / b.maxLife ? a : b));
+      slot = this.bursts[0];
+      for (const b of this.bursts) if (b.life / b.maxLife < slot.life / slot.maxLife) slot = b;
     }
     const arr = slot.positions;
     const vels = slot.velocities;
@@ -376,6 +493,12 @@ export class Effects {
       p.mesh.position.addScaledVector(p.vel, dt);
       p.mesh.position.x += Math.sin(t * 2.4 + p.seed) * dt * 0.3 * spinScale;
       p.mesh.position.z += Math.cos(t * 2.1 + p.seed) * dt * 0.25 * spinScale;
+      // Arus tangki mendorong makanan yang masih melayang/tenggelam.
+      // Pellet yang sudah rest SENGAJA tidak ikut: cabang rest di atas sudah
+      // `continue`, karena makanan yang sudah di pasir harus diam (riak
+      // pendaratannya tetap di tempat, ikan yang memungutnya tidak digeser)
+      // — arus hanya membawa makanan yang jatuh, bukan menggeser yang mendarat.
+      p.mesh.position.x += this.currentX * dt * 1.6;
       // Redam drift horizontal & tahan di dalam tangki — jangan tembus kaca.
       p.vel.x *= Math.exp(-1.5 * dt);
       p.vel.z *= Math.exp(-1.5 * dt);
@@ -470,17 +593,19 @@ export class Effects {
         }
       }
       if (hasFreeSlot) {
-        const tier = coinTier(nearestMagnetCoin.value);
-        const color = tier >= 2 ? 0xc084fc : tier === 1 ? 0xfde68a : 0xf5f5f4;
+        // Sama seperti spawnCoin: clamp 0..3 dan cabang berlian paling awal
+        // supaya percik magnet coin tier 3 berwarna biru-putih, bukan ungu.
+        const tier = Math.min(3, Math.max(0, coinTier(nearestMagnetCoin.value)));
+        const color = tier >= 3 ? 0xe0f2fe : tier >= 2 ? 0xc084fc : tier === 1 ? 0xfde68a : 0xf5f5f4;
         this.burst(nearestMagnetCoin.mesh.position, color, 5, 1.3, 0.35, 0.12);
         this.magnetSparkleCooldown = 0.12;
       }
     }
 
-    // Beam laser memudar cepat.
+    // Beam laser memudar cepat (zap memakai umur penuhnya sendiri, 0,18 dtk).
     if (this.beamLife > 0) {
       this.beamLife -= dt;
-      const f = Math.max(0, this.beamLife / 0.09);
+      const f = this.beamMaxLife > 0 ? Math.max(0, this.beamLife / this.beamMaxLife) : 0;
       this.beamMatCore.opacity = 0.95 * f;
       this.beamMatGlow.opacity = 0.35 * f;
       if (this.beamLife <= 0) {

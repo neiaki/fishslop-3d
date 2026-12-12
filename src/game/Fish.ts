@@ -26,11 +26,13 @@ export interface FishContext {
   reducedMotion?: boolean;
   /** Desired velocity hasil inti Rust per step (stride 4 per ikan); null bila WASM tak tersedia. */
   rustDesired?: Float32Array | null;
-  onEat: (fish: Fish) => void;
+  onEat: (fish: Fish, ultra?: boolean) => void;
+  /** Pengali gigitan semua pellet step ini (Plankton Bloom = 2). Default 1. */
+  eatMult?: number;
   onGrow: (fish: Fish) => void;
   /** Dipanggil saat level ikan naik (1-5) karena gigitan menembus ambang berikutnya. */
   onLevelUp?: (fish: Fish) => void;
-  onCoin: (pos: THREE.Vector3, value: number) => void;
+  onCoin: (pos: THREE.Vector3, value: number, fish?: Fish, ultra?: boolean) => void;
   /**
    * Dipanggil saat ikan dewasa siap melahirkan. Game mengantrekan kelahiran
    * dan men-spawn bayi SETELAH loop update ikan selesai (bukan di tengah
@@ -168,6 +170,12 @@ export class Fish {
   private turnBend = 0;
   private bodyMat: THREE.MeshStandardMaterial;
   private finMat: THREE.MeshStandardMaterial;
+  /** Disimpan agar varian mutan mewarnai seluruh siluet, bukan hanya badan. */
+  private bellyMat!: THREE.MeshStandardMaterial;
+  private tailMat!: THREE.MeshStandardMaterial;
+  /** Material aksen per jenis (stripe tetra / veil angel) untuk varian rainbow. */
+  private accentMat: THREE.MeshStandardMaterial | null = null;
+  private tailStripeMat: THREE.MeshStandardMaterial | null = null;
   /** Material/geometri per-instance lain (belly, tail, stripe, veil) untuk dispose. */
   private extraMats: THREE.Material[] = [];
   private extraGeos: THREE.BufferGeometry[] = [];
@@ -178,11 +186,15 @@ export class Fish {
   private dirVec = new THREE.Vector3(1, 0, 0);
   eaten = 0;
   stage = 0;
+  /** Varian langka: 0 normal, 1 emas (coin ×3), 2 rainbow (coin ×2, warna berputar). */
+  mutant = 0;
   /** Level ikan 1-5 dari total gigitan (fishLevel di types.ts). */
   level = 1;
   private coinCd: number;
   /** Sisa detik sampai kelahiran berikutnya (hanya berjalan saat dewasa). */
   private breedCd: number;
+  /** Stempel waktu game saat boost pasangan terakhir diterima (maks sekali per step). */
+  pairBoostStamp = -1;
   private wanderTarget = new THREE.Vector3();
   private wanderT = 0;
   private phase = Math.random() * Math.PI * 2;
@@ -232,18 +244,18 @@ export class Fish {
     this.model.add(body);
 
     // Perut lebih terang di bagian bawah badan (dua-warna).
-    const bellyMat = new THREE.MeshStandardMaterial({
+    this.bellyMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(fishColor).lerp(new THREE.Color(0xffffff), 0.5),
       roughness: 0.55,
     });
-    this.extraMats.push(bellyMat);
-    const belly = new THREE.Mesh(bodyDef.geo, bellyMat);
+    this.extraMats.push(this.bellyMat);
+    const belly = new THREE.Mesh(bodyDef.geo, this.bellyMat);
     belly.scale.set(body.scale.x * 0.99, body.scale.y * 0.78, body.scale.z * 0.97);
     belly.position.y = -hgt * 0.14;
     this.model.add(belly);
 
     // Ekor berbentuk per jenis pada pivot supaya bisa bergoyang (wag).
-    const tailMat = new THREE.MeshStandardMaterial({
+    this.tailMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(fishColor).lerp(new THREE.Color(0xffffff), 0.2),
       emissive: fishColor,
       emissiveIntensity: 0.25,
@@ -253,8 +265,8 @@ export class Fish {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    this.extraMats.push(tailMat);
-    const tail = new THREE.Mesh(TAIL_GEO[kindId], tailMat);
+    this.extraMats.push(this.tailMat);
+    const tail = new THREE.Mesh(TAIL_GEO[kindId], this.tailMat);
     tail.scale.setScalar(vis.tailScale);
     tail.position.x = -0.04;
     this.tailPivot.add(tail);
@@ -311,26 +323,26 @@ export class Fish {
 
     // Garis neon khas Neon Tetra.
     if (kindId === "tetra") {
-      const stripeMat = new THREE.MeshStandardMaterial({
+      this.accentMat = new THREE.MeshStandardMaterial({
         color: 0x67e8f9,
         emissive: 0x22d3ee,
         emissiveIntensity: 1.1,
         roughness: 0.4,
       });
-      this.extraMats.push(stripeMat);
-      const stripe = new THREE.Mesh(stripeGeo, stripeMat);
+      this.extraMats.push(this.accentMat);
+      const stripe = new THREE.Mesh(stripeGeo, this.accentMat);
       // Garis neon longitudinal kepala->ekor (bukan cincin melintang).
       stripe.scale.set(len * 0.82, hgt * 0.22, wid * 1.06);
       stripe.position.set(len * 0.02, hgt * 0.18, 0);
       this.model.add(stripe);
-      const tailStripeMat = new THREE.MeshStandardMaterial({
+      this.tailStripeMat = new THREE.MeshStandardMaterial({
         color: 0xef4444,
         emissive: 0xef4444,
         emissiveIntensity: 0.9,
         roughness: 0.5,
       });
-      this.extraMats.push(tailStripeMat);
-      const tailStripe = new THREE.Mesh(stripeGeo, tailStripeMat);
+      this.extraMats.push(this.tailStripeMat);
+      const tailStripe = new THREE.Mesh(stripeGeo, this.tailStripeMat);
       tailStripe.scale.set(len * 0.16, hgt * 0.2, wid * 1.06);
       tailStripe.position.set(-len * 0.36, -hgt * 0.04, 0);
       this.model.add(tailStripe);
@@ -339,7 +351,7 @@ export class Fish {
     // Tirai sirip panjang khas Angelfish: segitiga menjuntai ke belakang
     // dari punggung (atas) dan perut (bawah), bukan persegi translusen.
     if (vis.veil) {
-      const veilMat = new THREE.MeshStandardMaterial({
+      this.accentMat = new THREE.MeshStandardMaterial({
         color: new THREE.Color(fishColor).lerp(new THREE.Color(0xffffff), 0.45),
         transparent: true,
         opacity: 0.55,
@@ -347,7 +359,7 @@ export class Fish {
         side: THREE.DoubleSide,
         roughness: 0.6,
       });
-      this.extraMats.push(veilMat);
+      this.extraMats.push(this.accentMat);
       const shape = new THREE.Shape();
       shape.moveTo(0.12, 0.3);
       shape.lineTo(-0.95, 0.08);
@@ -356,10 +368,10 @@ export class Fish {
       shape.closePath();
       const veilGeo = new THREE.ShapeGeometry(shape);
       this.extraGeos.push(veilGeo);
-      const veilTop = new THREE.Mesh(veilGeo, veilMat);
+      const veilTop = new THREE.Mesh(veilGeo, this.accentMat);
       veilTop.position.set(-len * 0.05, hgt * 0.3, 0);
       this.model.add(veilTop);
-      const veilBot = new THREE.Mesh(veilGeo, veilMat);
+      const veilBot = new THREE.Mesh(veilGeo, this.accentMat);
       veilBot.position.set(-len * 0.05, -hgt * 0.3, 0);
       veilBot.scale.y = -1;
       this.model.add(veilBot);
@@ -520,7 +532,8 @@ export class Fish {
       if (this.stage >= 2 && ctx.foodBabyNear?.[fi]) continue;
       if (head.distanceToSquared(food.position) < eatRadius * eatRadius) {
         food.active = false;
-        this.eaten += food.bites;
+        // Ultrabait bernilai tetap 8 — tidak digandakan Bloom, supaya sekali klik tidak melompati dua tahap sekaligus.
+        this.eaten += food.ultra === true ? food.bites : food.bites * (ctx.eatMult ?? 1);
         // Mulut membuka sesaat + lunge mikro ke arah pellet (hanya saat makan,
         // jadi jalur flee/coin tanpa pellet tidak terpengaruh).
         this.mouthPulse = 1;
@@ -528,7 +541,13 @@ export class Fish {
         if (this.tmpV.lengthSq() > 1e-6) {
           this.velocity.addScaledVector(this.tmpV.normalize(), 0.5);
         }
-        ctx.onEat(this);
+        ctx.onEat(this, food.ultra === true);
+        if (food.ultra === true) {
+          // Ultrabait terbayar langsung: coin besar dijatuhkan di titik makan.
+          const ultraPos = this.tmpV.copy(pos);
+          ultraPos.y -= 0.5 * this.stageScale();
+          ctx.onCoin(ultraPos, 60, this, true);
+        }
         const ns = growthStage(this.eaten);
         if (ns > this.stage) {
           this.stage = ns;
@@ -539,7 +558,7 @@ export class Fish {
         if (nl > this.level) {
           this.level = nl;
           this.scalePulse = 1;
-          this.bodyMat.emissiveIntensity = nl >= 5 ? 0.35 : nl >= 4 ? 0.22 : 0.12;
+          this.bodyMat.emissiveIntensity = this.levelEmissiveIntensity(nl);
           ctx.onLevelUp?.(this);
         }
         break;
@@ -554,7 +573,12 @@ export class Fish {
           this.def.coinInterval * (this.level >= 4 ? 0.75 : 1) * (0.7 + Math.random() * 0.7);
         const dropPos = this.tmpV.copy(pos);
         dropPos.y -= 0.5 * this.stageScale();
-        ctx.onCoin(dropPos, Math.round(this.def.coinValue * LEVEL_COIN_MULT[this.level - 1]));
+        const mutantMult = this.mutant === 1 ? 3 : this.mutant === 2 ? 2 : 1;
+        ctx.onCoin(
+          dropPos,
+          Math.round(this.def.coinValue * LEVEL_COIN_MULT[this.level - 1] * mutantMult),
+          this,
+        );
       }
     }
 
@@ -570,6 +594,20 @@ export class Fish {
       }
     }
 
+    // Rainbow berputar pelan sepanjang hidupnya (tanpa alokasi: mutasi warna
+    // pada material yang sudah ada, fase per individu dari phase bawaan).
+    if (this.mutant === 2) {
+      const hue = (time * 0.12 + this.phase) % 1;
+      this.bodyMat.color.setHSL(hue, 0.7, 0.55);
+      this.bellyMat.color.setHSL(hue, 0.55, 0.72);
+      this.tailMat.color.setHSL(hue, 0.7, 0.5);
+      this.finMat.color.setHSL(hue, 0.7, 0.45);
+      this.accentMat?.color.setHSL(hue, 0.65, 0.6);
+      this.accentMat?.emissive.setHSL(hue, 0.85, 0.35);
+      this.tailStripeMat?.color.setHSL(hue, 0.7, 0.55);
+      this.tailStripeMat?.emissive.setHSL(hue, 0.8, 0.4);
+    }
+
     // Mulut meluruh kembali ke skala dasar setelah membuka saat makan.
     this.mouthPulse *= Math.exp(-6 * dt);
     if (this.mouth) {
@@ -581,7 +619,7 @@ export class Fish {
     }
     // Sirip dorsal tumbuh mengikuti tahap (di-lerp, bukan skala statis konstruktor).
     if (this.dorsal) {
-      const dorsalTarget = STAGE_SCALE[this.stage];
+      const dorsalTarget = STAGE_SCALE[this.stage] * (this.mutant === 2 ? 1.25 : 1);
       const dCurX = this.dorsal.scale.x;
       const dCurY = this.dorsal.scale.y;
       const dK = Math.min(1, dt * 5);
@@ -594,8 +632,10 @@ export class Fish {
 
     // Skala tumbuh mulus + pulse sesaat saat naik tahap.
     this.scalePulse *= Math.exp(-5 * dt);
+    // Rainbow sedikit lebih besar (“mini-raksasa” langka) selain warnanya.
+    const mutantScale = this.mutant === 2 ? 1.25 : 1;
     const targetScale =
-      this.def.size * STAGE_SCALE[this.stage] * LEVEL_SCALE_MULT[this.level - 1] * (1 + this.scalePulse * 0.3);
+      this.def.size * STAGE_SCALE[this.stage] * LEVEL_SCALE_MULT[this.level - 1] * mutantScale * (1 + this.scalePulse * 0.3);
     const cur = this.group.scale.x;
     this.group.scale.setScalar(cur + (targetScale - cur) * Math.min(1, dt * 5));
   }
@@ -612,12 +652,80 @@ export class Fish {
     }
   }
 
+  /** Satu sumber intensitas emissive per level ikan (jalur makan, Beetoven, restore). */
+  private levelEmissiveIntensity(level: number): number {
+    return level >= 5 ? 0.35 : level >= 4 ? 0.22 : 0.12;
+  }
+
+  /**
+   * Terapkan varian langka (1 emas, 2 rainbow; nilai lain = normal) ke
+   * badan, perut, sirip utama, ekor, dan aksen jenis (stripe/veil) —
+   * supaya identitasnya konsisten dari jauh. Rainbow berputar warnanya
+   * di update().
+   */
+  applyMutant(m: number): void {
+    this.mutant = m === 1 || m === 2 ? m : 0;
+    if (this.mutant === 1) {
+      this.bodyMat.color.setHex(0xffd700);
+      this.bodyMat.emissive.setHex(0xca8a04);
+      this.bodyMat.emissiveIntensity = 0.45;
+      this.finMat.color.setHex(0xb45309);
+      this.bellyMat.color.setHex(0xffe27a);
+      this.tailMat.color.setHex(0xf59e0b);
+      this.tailMat.emissive.setHex(0xca8a04);
+      this.accentMat?.color.setHex(0xf59e0b);
+      this.accentMat?.emissive.setHex(0xd97706);
+      this.tailStripeMat?.color.setHex(0xf59e0b);
+      this.tailStripeMat?.emissive.setHex(0xd97706);
+    } else if (this.mutant === 2) {
+      this.bodyMat.emissive.setHex(0xffffff);
+      this.bodyMat.emissiveIntensity = 0.18;
+    }
+  }
+
+  /**
+   * Tambah gigitan dari luar jalur makan (pulsa Beetoven). Callback yang sama
+   * dengan jalur makan dipanggil saat tahap/level naik, supaya pengumuman
+   * dewasa & LEGENDARY tidak hilang hanya karena sumber gigitan berbeda.
+   * Skala visual mengikuti di update() seperti biasa.
+   */
+  gainBites(
+    n: number,
+    callbacks?: { onGrow?: (fish: Fish) => void; onLevelUp?: (fish: Fish) => void },
+  ): { grew: boolean; levelUp: boolean } {
+    const add = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+    this.eaten = Math.min(9999, this.eaten + add);
+    const ns = growthStage(this.eaten);
+    const grew = ns > this.stage;
+    this.stage = ns;
+    if (grew) {
+      this.scalePulse = 1;
+      callbacks?.onGrow?.(this);
+    }
+    const nl = fishLevel(this.eaten);
+    const levelUp = nl > this.level;
+    if (levelUp) {
+      this.level = nl;
+      this.scalePulse = 1;
+      this.bodyMat.emissiveIntensity = this.levelEmissiveIntensity(nl);
+      callbacks?.onLevelUp?.(this);
+    }
+    return { grew, levelUp };
+  }
+
+  /** Percepat kelahiran berikutnya (pasangan dekat di Game) — tidak pernah di bawah 0. */
+  reduceBreedCd(seconds: number): void {
+    if (canBreed(this.stage) && Number.isFinite(seconds)) {
+      this.breedCd = Math.max(0, this.breedCd - seconds);
+    }
+  }
+
   /** Pulihkan gigitan dari save agar ikan dewasa tetap dewasa setelah reload. */
   restoreEaten(bites: number): void {
     this.eaten = Math.min(9999, Math.max(0, Math.floor(bites)));
     this.stage = growthStage(this.eaten);
     this.level = fishLevel(this.eaten);
-    this.bodyMat.emissiveIntensity = this.level >= 5 ? 0.35 : this.level >= 4 ? 0.22 : 0.12;
+    this.bodyMat.emissiveIntensity = this.levelEmissiveIntensity(this.level);
     this.group.scale.setScalar(this.def.size * STAGE_SCALE[this.stage]);
     this.coinCd = 3 + Math.random() * 4;
     // Acak ulang jeda lahir agar ikan hasil save tidak beranak serentak

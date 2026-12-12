@@ -107,8 +107,12 @@ bukti yang dinyatakan jujur di bawah.
   `v2-swarm-muse-ember` (swarm improvement), `v3-final-muse-ember`
   (tangki/portal/pet/level), `v4-final-muse-ember` (batch penutup panel R6),
   `v5-docs-muse-ember` (higiene dokumen final), `v6-final-muse-ember`
-  (tabel skor akhir), dan `v7-breeding-muse-ember` (shortcut fallback,
-  tabrakan dekorasi, Wadsworth bawaan, ikan beranak — pasca-panel);
+  (tabel skor akhir), `v7-breeding-muse-ember` (shortcut fallback,
+  tabrakan dekorasi, Wadsworth bawaan, ikan beranak — pasca-panel),
+  `v8-rename-muse-ember` (rename folder ke fishslop-muse-ember1.1), dan
+  `v9-final-muse-ember` (sprint semua ide gila: tangki 76×46×26, gua+peti,
+  King, Kraken, Beetoven, bonus egg, prestige, tema episode, polyglot bench,
+  panel audit R1–R8 sampai seluruhnya 10/10);
   teks skor akhir di file ini diperbarui setelah tag-tag tersebut
 
 ### Skor putaran 1 → 2 (7 grader awal)
@@ -179,6 +183,22 @@ Stinky (siput oranye di pasir) mengumpulkan coin untuk pemain; Wadsworth
 Portal masuk/keluar predator terverifikasi lewat kode; cincin portalnya
 sendiri tidak tertangkap pada jendela 1,6 detik kemunculannya di headless.
 
+![UI shop desktop](docs/gameplay-ui-shop.png)
+Shop pasca-polish: subjudul grup (Ikan/Upgrade/Partner), pill harga
+kontras tinggi, badge kepemilikan ×N, batang rarity per jenis, dan
+"Kuran N" pada item yang belum terbeli. Profil Brave bersih: 45 coin,
+6 ikan starter, harga terisi benar.
+
+![UI mobile](docs/gameplay-ui-mobile.png)
+Tata letak ≤480px final: hud-actions satu baris aman, topbar di bawahnya,
+banner kiri tidak menutup shop, judul SHOP utuh, semua tombol sentuh
+termasuk BOOST terlihat, 0 console error di Brave Origin & Chromium.
+
+![Gameplay final Brave](docs/gameplay-ui-final.png)
+Verifikasi masuk-game di Brave (pointer lock aktif, overlay hilang,
+HUD terisi) — kegagalan RAF di harness headless Brave adalah artefak
+permukaan tak-digambar, bukan bug game (terbukti dengan flag unthrottle).
+
 ![Predator Gloop](docs/predator.png)
 Gloop ungu sedang hunt (setelah spawn dari permukaan): mulut bergigi dan
 rahang di bawah, lure cyan menyala, mata merah, duri punggung, dan
@@ -190,13 +210,30 @@ lambat tercapai karena slow-motion fixed-step di renderer headless
 ditambah pointer-lock yang lepas berulang sehingga game pause di antaranya.
 Bukti visual laser/egg close-up masih menunggu playtest pemilik.
 
-### Gerbang teknis (snapshot terakhir sebelum panel final)
+### Sprint semua ide gila (pasca-panel, snapshot v9)
 
-- `bun test` — 44 pass, 0 fail (7 file: ekonomi, ikan, save, pool, WASM, predator, polish)
-- `cargo test` — 8 pass, 0 fail (inti Rust native: flee, seek, mengalah ke bayi, wander, dinding, antisipasi dinding, arrival, dodge)
+Seluruh 15 ide di `IDEAS.md` diimplementasikan (inti penuh; sub-spesifikasi
+yang belum dicatat eksplisit di header IDEAS.md), ditambah peti gua dua
+tahap 50/50 seiring tangki diperbesar ke 76×46×26 dan stack polyglot
+terukur (`bench/`: Go/C/C++/Java/Lua/TS workload identik + `scripts/report.py`).
+Panel yang sama (12 auditor) menilai sprint ini dalam loop R1→R8:
+skor awal gameplay 6, visual 6, kontrol 4, audio 8, performa 9, bug-hunt 7,
+prompt 8, aksesibilitas 4, save 8, render 7, game-feel 6, kualitas kode 8 —
+setiap temuan ditutup dan dinilai ulang sampai **kedua belas auditor memberi
+10/10 pada snapshot final ini** (R8 aksesibilitas terakhir). Bug-hunt R5/R6
+memverifikasi gerbang di bawah dengan lariannya sendiri (angka cocok persis).
+
+### Gerbang teknis (snapshot v9 final)
+
+- `bun test` — 73 pass, 0 fail (8 file: +ideas.test.ts untuk fitur IDEAS;
+  `bunfig.toml` mengunci penemuan ke `tests/`)
+- `cargo test` — 8 pass, 0 fail (inti Rust native)
+- `cd bench/go-sim && go test ./...` — pass (bench polyglot)
 - `bunx tsc --noEmit` — bersih, exit 0
-- `bun run build` — hijau; JS 637.675 B (gzip 166,85 kB), CSS 11.169 B, HTML 4.474 B,
-  WASM 23.057 B di `dist/wasm/` (peringatan chunk >500 kB adalah ukuran Three.js)
+- `bun run build` — hijau; JS 692.443 B (gzip-approx 181.927 B via
+  `scripts/report.py`), CSS 15.993 B, HTML 4.597 B, WASM 23.057 B
+  di `dist/wasm/` (peringatan chunk >500 kB adalah ukuran Three.js)
+- Sebelum sprint ini (panel final v6): JS 637.675 B, CSS 11.169 B, 44 test.
 - Browser headless — 0 console error; jalur Rust aktif (ikan berkumpul ke
   pellet, coin guppy dewasa terpotong magnet, predator spawn & terpantau)
 
@@ -206,6 +243,16 @@ Bukti visual laser/egg close-up masih menunggu playtest pemilik.
   bisa diukur playtest pemilik; audit kode menilai anggaran frame statis.
 - Screenshot laser & egg close-up menunggu playtest (predator kini sudah
   terbukti visual, lihat di atas; egg muncul lewat indikator arah HUD).
+- Brave/Brave Origin **headless** membekukan `requestAnimationFrame`
+  (HUD tidak ter-update di harness itu) — artefak permukaan tak-digambar
+  headless, terbukti bukan bug game: Chromium bersih dan Brave dengan
+  flag unthrottle sama-sama masuk game dengan benar (pointer lock aktif,
+  HUD terisi, 0 error). Di Brave nyata pastikan tab berada di depan.
+- Cincin portal & tutup peti yang sedang terbuka tidak tertangkap
+  screenshot headless (jendela tampil singkat); perilakunya terverifikasi
+  kode + smoke test state machine Kraken/peti oleh agent pelaksananya.
+- Penilaian audio/game-feel adalah struktur dari kode & screenshot,
+  bukan dengar/main langsung — menunggu telinga & tangan pemain.
 - Kepatuhan "hanya baca folder sendiri" bersifat normatif dari `AGENTS.md`;
   repo tidak menyimpan log akses untuk membuktikannya secara positif.
 - Suara synth dirancang dari kode (Audio.ts); penilaian telinga tetap

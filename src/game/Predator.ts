@@ -28,6 +28,11 @@ export class Predator {
   private lureHalo: THREE.Sprite;
 
   state: PredatorState = "idle";
+  /** Mode bos King Gloop: HP +12, skala & portal lebih besar, makan sampai 3 ekor sebelum pergi. */
+  isKing = false;
+  private targetScale = 1.25;
+  private eatenThisSpawn = 0;
+  private crownGroup = new THREE.Group();
   private hp = 3;
   private maxHp = 3;
   private speedBase = 3.1;
@@ -38,7 +43,7 @@ export class Predator {
   private portalRing2!: THREE.Mesh;
   private portalDiscMat!: THREE.MeshBasicMaterial;
   private portalPos = new THREE.Vector3();
-  private portalMode: "enter" | "exit" = "enter";
+  private portalMode: "enter" | "exit" | "" = "enter";
   private portalT = 0;
   private shrinkT = 0;
   /** Skala saat masuk leave — shrink portal keluar relatif dari nilai ini (tangkap-dini tak melompat). */
@@ -208,6 +213,34 @@ export class Predator {
     this.tailPivot.position.set(-1.15, 0, 0);
     this.model.add(this.tailPivot);
 
+    // Mahkota emas King Gloop: band silinder + lima ujung cone di atas
+    // kepala depan. Hanya terlihat saat spawn mode king (diatur spawn/
+    // deactivate) supaya bos langsung terbedakan dari Gloop biasa.
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xb45309,
+      emissiveIntensity: 0.35,
+      metalness: 0.85,
+      roughness: 0.3,
+    });
+    const crownBand = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, 0.16, 12), goldMat);
+    crownBand.castShadow = true;
+    this.crownGroup.add(crownBand);
+    const crownSpikeGeo = new THREE.ConeGeometry(0.09, 0.3, 6);
+    for (let i = 0; i < 5; i++) {
+      const ang = (i / 5) * Math.PI * 2;
+      const spike = new THREE.Mesh(crownSpikeGeo, goldMat);
+      spike.position.set(Math.cos(ang) * 0.21, 0.19, Math.sin(ang) * 0.21);
+      spike.castShadow = true;
+      this.crownGroup.add(spike);
+    }
+    // Kecil di puncak kepala (x≈0): di antara barisan duri punggung dan
+    // busur batang lure di depan, jadi tidak menusuk duri maupun tertembus.
+    this.crownGroup.position.set(0.02, 0.8, 0);
+    this.crownGroup.rotation.z = 0.1;
+    this.crownGroup.visible = false;
+    this.model.add(this.crownGroup);
+
     // Pip indikator HP melayang di atas kepala — pemain bisa membaca sisa HP.
     const pipMat = new THREE.MeshStandardMaterial({
       color: 0xef4444,
@@ -215,19 +248,22 @@ export class Predator {
       emissiveIntensity: 1.6,
       roughness: 0.4,
     });
-    const pipGeo = new THREE.SphereGeometry(0.09, 10, 8);
+    const pipGeo = new THREE.SphereGeometry(0.055, 10, 8);
     // Pelat gelap tipis di belakang barisan pip supaya pip terbaca sebagai
     // bar HP, bukan bola melayang. Anak model yang sama: ikut tak terlihat
     // saat group disembunyikan (predator idle/nonaktif).
     const hpPlate = new THREE.Mesh(
-      new THREE.BoxGeometry(2.14, 0.34, 0.05),
+      new THREE.BoxGeometry(3.55, 0.34, 0.05),
       new THREE.MeshStandardMaterial({ color: 0x141021, roughness: 0.9 }),
     );
-    hpPlate.position.set(0, 0.98, -0.1);
+    hpPlate.position.set(0, 1.22, -0.35);
     this.model.add(hpPlate);
-    for (let i = 0; i < 8; i++) {
+    // 24 pip: HP king maksimum = cap normal 12 + 12, jadi semua HP bos
+    // tetap terlihat. Pip diperkecil & jarak dirapatkan agar bar tidak
+    // melebar jauh melampaui badan predator.
+    for (let i = 0; i < 24; i++) {
       const pip = new THREE.Mesh(pipGeo, pipMat);
-      pip.position.set((i - 3.5) * 0.24, 0.98, 0);
+      pip.position.set((i - 11.5) * 0.14, 1.22, -0.32);
       this.model.add(pip);
       this.hpPips.push(pip);
     }
@@ -259,7 +295,7 @@ export class Predator {
 
     this.group.add(this.model);
     this.group.visible = false;
-    this.group.scale.setScalar(1.25);
+    this.group.scale.setScalar(this.targetScale);
   }
 
   get active(): boolean {
@@ -275,12 +311,19 @@ export class Predator {
     return out.copy(this.position).addScaledVector(this.dirVec, 1.55);
   }
 
-  spawn(level: number): void {
+  spawn(level: number, king = false): void {
+    this.isKing = king;
+    this.eatenThisSpawn = 0;
+    this.targetScale = king ? 1.9 : 1.25;
+    this.crownGroup.visible = king;
     // Skala berlanjut bertahap hingga cap akhir jauh: HP +1 tiap 3 level (cap 12 di L28+),
     // speed cap 6.0 (L20+); interval predator juga terus turun (types.predatorInterval).
-    this.maxHp = Math.min(12, 3 + Math.floor(Math.max(0, level - 1) / 3));
+    // King Gloop menambah 12 HP di atas nilai normal level yang sama.
+    this.maxHp = Math.min(12, 3 + Math.floor(Math.max(0, level - 1) / 3)) + (king ? 12 : 0);
     this.hp = this.maxHp;
-    this.speedBase = Math.min(6.0, 3.0 + level * 0.15);
+    // King sedikit lebih lambat dari predator normal di level sama
+    // supaya badannya yang besar tetap bisa dihindari pemain.
+    this.speedBase = Math.min(6.0, 3.0 + level * 0.15) * (king ? 0.85 : 1);
     this.bodyMat.emissive.setHex(0x2e1065);
     this.bodyMat.emissiveIntensity = 0.5;
     this.updatePips();
@@ -296,7 +339,9 @@ export class Predator {
     this.portalT = 0;
     this.shrinkT = 0;
     this.portalGroup.visible = true;
-    this.portalGroup.scale.setScalar(0.05);
+    // Portal king 1,6× lebih besar agar kemunculan bos terbaca setara
+    // dengan badannya yang jauh lebih besar dari Gloop biasa.
+    this.portalGroup.scale.setScalar(0.05 * (king ? 1.6 : 1));
     this.group.scale.setScalar(0.06);
     this.velocity.set(0, -2.2, 0);
     this.dirVec.set(0, -1, 0);
@@ -320,6 +365,18 @@ export class Predator {
   /** Game memanggil ini saat ikan tertangkap: Gloop kekenyangan lalu pergi lewat portal. */
   afterCatch(): void {
     if (this.state === "hunt" || this.state === "enter") {
+      this.eatenThisSpawn++;
+      // King Gloop belum kenyang di tangkapan pertama/kedua: ia kembali
+      // berburu dan baru pergi setelah tangkapan ketiga di spawn ini.
+      // snapT 0,4 menjaga animasi sambar tetap terlihat tanpa jeda leave.
+      if (this.isKing && this.eatenThisSpawn < 3) {
+        this.state = "hunt";
+        this.stateT = 0;
+        this.snapT = 0.4;
+        this.portalGroup.visible = false;
+        this.portalMode = "";
+        return;
+      }
       this.state = "leave";
       this.stateT = 0;
       this.snapT = 0.6;
@@ -335,7 +392,7 @@ export class Predator {
       this.portalT = 0;
       this.shrinkT = 0;
       this.portalGroup.visible = true;
-      this.portalGroup.scale.setScalar(0.05);
+      this.portalGroup.scale.setScalar(0.05 * (this.isKing ? 1.6 : 1));
     }
   }
 
@@ -362,8 +419,16 @@ export class Predator {
     return false;
   }
 
+  /** Paksa predator hilang sekarang (dipakai Prestige agar run baru bersih). */
+  despawn(): void {
+    this.deactivate();
+  }
+
   private deactivate(): void {
     this.state = "idle";
+    this.isKing = false;
+    this.eatenThisSpawn = 0;
+    this.crownGroup.visible = false;
     this.group.visible = false;
     this.portalGroup.visible = false;
     this.targetPos = null;
@@ -392,7 +457,7 @@ export class Predator {
       } else {
         ps = Math.min(1, this.portalT / 0.3);
       }
-      this.portalGroup.scale.setScalar(Math.max(0.01, ps));
+      this.portalGroup.scale.setScalar(Math.max(0.01, ps) * (this.isKing ? 1.6 : 1));
     }
 
     const pos = this.position;
@@ -447,7 +512,7 @@ export class Predator {
     // Scale-in dari portal selama fase awal kemunculan (enter & awal hunt).
     if (this.state === "enter" || this.state === "hunt") {
       const grow = Math.min(1, this.stateT / 0.9);
-      this.group.scale.setScalar(1.25 * Math.max(0.05, grow * (2 - grow)));
+      this.group.scale.setScalar(this.targetScale * Math.max(0.05, grow * (2 - grow)));
     }
 
     const responsiveness = this.state === "hunt" ? 2.2 : 3.2;

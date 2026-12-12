@@ -5,7 +5,8 @@ third-person** di dalam tangki dan menjatuhkan makanan dari perut sub —
 bukan klik untuk memberi makan. Ikanmu mengejar pellet, tumbuh besar,
 menjatuhkan coin yang harus kamu pungut, lalu coinnya dipakai membeli ikan
 baru dan upgrade. Secara berkala predator raksasa ("Gloop") datang memburu
-ikanmu.
+ikanmu. Tangkinya lebar 76×46×26 dengan gua peti harta karun di dinding
+kanan — cukup ruang untuk kawanan ikan besar berkeliaran.
 
 Dibangun dengan Vite + TypeScript + Three.js. Semua model 3D prosedural
 dari kode — tanpa Blender, tanpa file aset, jalan offline setelah install,
@@ -24,6 +25,9 @@ dan ringan untuk laptop.
 | Laser predator | Klik kanan atau `G` (setelah upgrade Laser) |
 | Beli dari shop | Klik tombol shop (saat mouse bebas), atau `1`–`7` kapan saja |
 | Ambil golden egg | Sentuh egg-nya atau tekan `Enter` saat kuota penuh |
+| Ultrabait | `Q` (pellet emas dari stok bonus) | tombol Ultrabait di HUD |
+| Jadikan ikan favorit | `V` (ikan terdekat dari sub: coin ×1,5, tak bisa dimakan predator) | tombol Favorit |
+| Mode foto | `H` (sembunyikan HUD) | tombol Foto |
 | Pause | `Esc` |
 | Mute | `M` atau tombol Suara di HUD |
 
@@ -63,6 +67,27 @@ naik/turun, drop, dan laser.
    predator naik).
 6. Kalau semua ikan habis dan coin tidak cukup untuk Guppy, seekor Guppy
    penyelamat datang otomatis — kamu tidak akan soft-lock.
+7. **Peti gua**: di gua batu pada dinding kanan tangki ada peti harta karun.
+   Tiap 60–90 detik peti itu mencoba membuka dengan dua gerbang peluang:
+   50% terbuka (gagal = hanya berguncang), lalu 50% berisi atau kosong.
+   Isinya bisa emas, mutiara besar, pecahan egg, ikan gratis, Ultrabait,
+   atau jackpot berlian — muncul di mulut gua untuk kamu pungut.
+8. **Peristiwa & kejutan tangki**: tiap ±45–80 detik terjadi Plankton Bloom
+   (tumbuh 2×), Red Tide (predator segera datang), Arus (pellet hanyut),
+   atau Gempa (batu runtuh jadi rintangan sementara). **Golden Guppy**
+   sesekali berenang melintas — sentuh dengan sub sebelum kabur untuk
+   hujan coin + pecahan egg. **Kraken** bisa mencengkeram sub: tahan
+   `Shift` ±1 detik atau tembak laser 3× untuk lolos. Angelfish LEGENDARY
+   menyambar predator dari jauh (ikan psikis).
+9. **Pecahan egg → bonus**: predator yang dikalahkan (King Gloop selalu)
+   dan Golden Guppy menjatuhkan pecahan egg. Kumpulkan 3 → pilih satu
+   bonus: Ultrabait ×3, Beetoven (pet musik yang menumbuhkan ikan di
+   sekitar sub), Multishot ×10, atau jackpot 750 coin.
+10. **Episode & Prestige**: tema tangki berganti tiap 10 level (Hutan Kelp →
+    Karang Senja → Gua Biolume → Istana Dalam) dan **King Gloop** datang
+    di level kelipatan 10. Di level 50 tombol PRESTIGE muncul: dua klik
+    untuk lahir baru — level/coin/ikan/upgrade reset, koleksi, Beetoven,
+    dan prestasi tetap, coin permanen +10% per prestige.
 
 Progres tersimpan otomatis di browser (`localStorage` key `fishslop-save-v1`).
 Tombol **"Hapus save & mulai ulang"** ada di layar awal.
@@ -102,6 +127,8 @@ src/game/Input.ts    keyboard + pointer lock + sentuh
 src/game/Audio.ts    suara synth WebAudio (tanpa file audio)
 src/game/Hud.ts      DOM HUD: coin, kuota, shop, banner, tombol sentuh
 src/game/RustCore.ts loader WASM inti AI Rust (fallback TS bila gagal muat)
+src/game/Pets.ts     pet Stinky, Wadsworth (petir), Beetoven (musik)
+src/game/Kraken.ts   lengan kraken state machine (reach/grab/retreat)
 rust/fishslop-core/  crate Rust: keputusan AI ikan batch per step -> WASM 23 KB
 docs/                screenshot bukti benchmark (menu & gameplay)
 ```
@@ -134,6 +161,36 @@ tanpa `FORCE_WASM=1` ia memakai artefak WASM yang ter-commit, jadi build
 tetap sukses tanpa cargo. Rebuild paksa butuh rustup target
 `wasm32-unknown-unknown` (sudah terinstall di mesin ini).
 
+## Multi-bahasa (polyglot) — apa dipakai di mana, dan kenapa
+
+Bahasa dipilih per-domain berdasarkan pengukuran, bukan ditempel:
+
+| Bahasa | Peran di proyek ini | Kenapa di situ |
+|---|---|---|
+| TypeScript | Shell game: render Three.js, UI, audio, state | Browser-native, ekosistem Three |
+| Rust | Inti AI ikan di browser (WASM 23 KB) | Tercepat & terkecil untuk wasm di browser; tanpa GC pause |
+| Go | Benchmark native (`bench/go-sim`) | Native 1,65× TS di luar browser, tapi WASM-nya ±2,5 MB (±110× Rust) — tidak layak runtime |
+| C / C++ | Benchmark native (`bench/c-sim`, `bench/cpp-sim`) | Klaster tercepat native (±0,7–0,8 dtk), untuk data keputusan |
+| Lua | Benchmark interpreter (`bench/lua-sim`) | ±50× native pada workload yang sama — bukti ia tidak untuk hot loop di sini |
+| Java | Benchmark JVM (`bench/java-sim`) | Satu klaster native; checksum beda 0,010 dijelaskan di bench/README |
+| Python | Tool laporan dev (`scripts/report.py`) | Cepat dibuat, stdlib saja, tidak membebani game |
+| Bash | Build WASM (`scripts/build-wasm.sh`) | Sudah ada sejak awal |
+
+Satu workload steering yang identik dijalankan di semua bench (native, JVM,
+dan Lua interpreter — `bench/README.md` berisi angka nyatanya). C# tidak
+dikerjakan karena mesin dev ini hanya punya runtime .NET tanpa SDK.
+Zig/AssemblyScript/Dart tidak terinstall di mesin ini (Zig butuh paket
+sistem, AssemblyScript butuh paket npm baru, Dart SDK absen) dan tidak ada
+keunggulan terukur yang dijanjikan untuk runtime browser — lihat bagian
+terakhir `bench/README.md`.
+
+```bash
+python3 -B scripts/report.py            # laporan ukuran artefak + tag (untuk BENCHMARK.md)
+go test ./...                           # di bench/go-sim (perlu cd dulu)
+gcc -O2 -o /tmp/sim bench/c-sim/sim.c -lm && /tmp/sim   # contoh bench C
+lua bench/lua-sim/sim.lua               # bench Lua (pelan — memang itu hasilnya)
+```
+
 ## Troubleshooting
 
 - **Mouse tidak terkunci / kamera tidak bergerak:** klik tombol bermain dulu
@@ -146,3 +203,10 @@ tetap sukses tanpa cargo. Rebuild paksa butuh rustup target
 - **Tidak ada suara:** klik bermain dulu (browser memblokir audio sebelum
   interaksi). Cek tombol `Suara: ON/OFF` di kanan atas.
 - **Save rusak / mau bersih:** tekan "Hapus save & mulai ulang" di layar awal.
+- **Brave (atau webview editor) terasa beku / tidak bisa masuk:** pastikan
+  tab game berada di depan dan terfokus — browser membekukan
+  `requestAnimationFrame` pada tab di belakang / panel webview yang
+  tertutup, dan loop gamenya ikut berhenti sampai tab terlihat lagi.
+  Lakukan hard-refresh (`Ctrl+Shift+R`) untuk membuang cache build lama,
+  dan bila Brave menahan pointer lock, game otomatis beralih ke mode
+  seret-mouse setelah dua kali penolakan (shortcut `1`–`7` tetap jalan).

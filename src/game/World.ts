@@ -18,6 +18,48 @@ interface Bubble {
   fromChest: boolean;
 }
 
+interface TankTheme {
+  background: number;
+  sunColor: number;
+  sunIntensity: number;
+  hemiSky: number;
+  hemiGround: number;
+  hemiIntensity: number;
+  fillColor: number;
+  fillIntensity: number;
+  /** Tint material pasir: mengalikan vertex colors lantai (bukan mengubahnya). */
+  sandTint: number;
+  /** Tint material karang: dikalikan ke warna dasar diffuse tiap karang. */
+  coralTint: number;
+  /** Skala intensitas lampu gua khusus tema ini (Gua Biolume = 0,35). */
+  caveLightScale: number;
+}
+
+/**
+ * Empat tema per episode: Hutan Kelp, Karang Senja, Gua Biolume, Istana Dalam.
+ * Warna/intensitas lampu berubah, begitu juga tint material pasir & karang
+ * lewat material.color (vertex colors pasir tidak disentuh) — geometri &
+ * dekorasi tangki tetap, jadi pergantian tema murah (tanpa rebuild scene).
+ * Gua Biolume (index 2) sengaja menaikkan fill (55) karena sun/hemi-nya
+ * redup: tanpa itu ikan nyaris tak terbaca di kegelapan gua; sebagai ganti
+ * lampu gua diturunkan (caveLightScale 0,35) supaya interiornya tetap gelap.
+ */
+const TANK_THEMES: readonly TankTheme[] = [
+  { background: 0x06506e, sunColor: 0xfff1c9, sunIntensity: 1.7, hemiSky: 0xbfefff, hemiGround: 0x24443a, hemiIntensity: 1.0, fillColor: 0x67e8f9, fillIntensity: 30, sandTint: 0xffffff, coralTint: 0xffffff, caveLightScale: 1 },
+  { background: 0x4a2b63, sunColor: 0xffb36b, sunIntensity: 1.35, hemiSky: 0xffd9b0, hemiGround: 0x3a2b4f, hemiIntensity: 0.85, fillColor: 0xfb923c, fillIntensity: 30, sandTint: 0xffc98f, coralTint: 0xffbe82, caveLightScale: 1 },
+  { background: 0x02141f, sunColor: 0x7dd3fc, sunIntensity: 0.55, hemiSky: 0x67e8f9, hemiGround: 0x0b1e2d, hemiIntensity: 0.55, fillColor: 0xe879f9, fillIntensity: 55, sandTint: 0x3d8b84, coralTint: 0x63b3aa, caveLightScale: 0.35 },
+  { background: 0x0b1f4d, sunColor: 0xa5f3fc, sunIntensity: 1.1, hemiSky: 0xbfdbfe, hemiGround: 0x1e2a4a, hemiIntensity: 0.8, fillColor: 0xfbbf24, fillIntensity: 30, sandTint: 0x8fb4ff, coralTint: 0xa8c6ff, caveLightScale: 1 },
+];
+
+/** Sudut tutup peti gua: terbuka penuh vs hampir rapat (0,05 = nyaris tertutup). */
+const CHEST_OPEN_ANGLE = -1.85;
+const CHEST_CLOSED_ANGLE = 0.05;
+/** Durasi & amplitudo goyangan tutup peti saat gagal dibuka (rattleChest). */
+const CHEST_RATTLE_DURATION = 0.6;
+const CHEST_RATTLE_AMPLITUDE = 0.12;
+/** Intensitas dasar lampu gua; tema Gua Biolume menurunkannya di setTheme(). */
+const CAVE_LIGHT_BASE_INTENSITY = 14;
+
 /** Membangun tangki akuarium: lantai pasir, kaca, dekorasi, dan ambience. */
 export class World {
   /** Bola tabrakan dekorasi besar untuk pull-in kamera (Game.updateCamera). */
@@ -28,6 +70,14 @@ export class World {
   private dummy = new THREE.Object3D();
   /** Asal aliran gelembung peti (disalin dari posisi peti saat dibangun). */
   private chestOrigin = new THREE.Vector3();
+  /** Salinan posisi peti di dalam gua; Game membaca ini untuk burst/reward. */
+  readonly caveChestPos: THREE.Vector3;
+  /** Pivot tutup peti: dianimasi setChestOpen()/rattleChest() di update(). */
+  private lidPivot: THREE.Group;
+  /** Sudut tutup target peti (terbuka/tertutup) yang dikejar animasi di update(). */
+  private chestTargetAngle = CHEST_CLOSED_ANGLE;
+  /** Sisa waktu goyangan tutup peti (0 = tidak sedang rattle). */
+  private chestRattleRemaining = 0;
   /** God-ray per-ray: material clone tersendiri supaya fase denyutnya beda-beda. */
   private rayMats: Array<{ mat: THREE.MeshBasicMaterial; phase: number }> = [];
   private surface: THREE.Mesh;
@@ -35,35 +85,74 @@ export class World {
   private surfaceGeo: THREE.PlaneGeometry;
   private surfaceBase: Float32Array;
   private plankton: THREE.Points;
+  /** Scene pemilik tangki: disimpan agar setTheme() bisa memutasi background/fog. */
+  private scene: THREE.Scene;
+  /** Lampu tema tangki: disimpan sebagai field agar setTheme() tidak perlu rebuild. */
+  private sun: THREE.DirectionalLight;
+  private hemisphere: THREE.HemisphereLight;
+  private fill: THREE.PointLight;
+  /** Material pasir: disimpan agar setTheme() bisa men-tint lewat color. */
+  private sandMat: THREE.MeshStandardMaterial;
+  /** Material karang + warna dasarnya: tint tema dikalikan dari warna dasar ini. */
+  private coralMats: Array<{ mat: THREE.MeshStandardMaterial; base: THREE.Color }> = [];
+  /** Lampu gua: disimpan agar setTheme() bisa menurunkannya khusus tema gelap. */
+  private caveLight: THREE.PointLight;
 
   constructor(scene: THREE.Scene) {
     const rand = mulberry32(20260904);
+    this.scene = scene;
+    // Pusat gua di dinding kanan (mulut menghadap -X ke tengah tangki):
+    // semua posisi gua & peti diturunkan dari sini + TANK supaya ikut
+    // membesar bersama tangki, bukan angka absolut ukuran tangki lama.
+    const caveCenterX = TANK.halfX - 7;
+    const caveCenterZ = 2;
+    // Zona terlarang dekorasi sebar: mulut/isi gua (x > caveCenterX-9, |z-2| < 6,5)
+    // dan jalur tengah-depan spawn sub di sekitar (0,7,5) ±6 pada bidang lantai.
+    // Dekorasi yang jatuh di zona ini digeser keluar, bukan dibuang, supaya
+    // jumlah dekorasi tetap penuh tanpa menutup jalur sub.
+    const inCaveZone = (x: number, z: number) => x > caveCenterX - 9 && Math.abs(z - caveCenterZ) < 6.5;
+    const inSpawnZone = (x: number, z: number) => Math.abs(x) <= 6 && Math.abs(z - 5) <= 6;
+    const avoidDecorZones = (x: number, z: number): [number, number] => {
+      let nz = z;
+      if (inCaveZone(x, nz)) nz = caveCenterZ - 7.5 - rand() * 2;
+      if (inSpawnZone(x, nz)) nz = 11.5 + rand() * 3;
+      return [x, nz];
+    };
     scene.background = new THREE.Color(0x06506e);
-    scene.fog = new THREE.FogExp2(0x06506e, 0.013);
+    // Density 0,013 -> 0,011: dengan tangki selebar halfX 38, kabut lama
+    // membuat dinding jauh nyaris hilang; 0,011 menjaga tepi jauh terbaca.
+    scene.fog = new THREE.FogExp2(0x06506e, 0.011);
 
     // --- Pencahayaan ------------------------------------------------------
-    scene.add(new THREE.HemisphereLight(0xbfefff, 0x24443a, 1.0));
+    this.hemisphere = new THREE.HemisphereLight(0xbfefff, 0x24443a, 1.0);
+    scene.add(this.hemisphere);
     const sun = new THREE.DirectionalLight(0xfff1c9, 1.7);
-    // Dipundurkan sepanjang sumbu cahaya ke jarak ~40 dari target: sudut
-    // tangki terdekat kini ber-kedalaman positif (tidak ter-clip near-plane)
-    // tanpa mengubah arah cahaya, frustum orto, atau biaya shadow map.
-    sun.position.set(19.9, 42.6, 14.4);
+    this.sun = sun;
+    // Posisi matahari diturunkan dari TANK (bukan koordinat absolut lama):
+    // dipundurkan sepanjang sumbu cahaya jauh dari target supaya sudut
+    // tangki terdekat ber-kedalaman positif (tidak ter-clip near-plane).
+    sun.position.set(TANK.halfX * 0.65, TANK.height + TANK.halfX * 0.45, TANK.halfZ * 0.75);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.left = -36;
-    sun.shadow.camera.right = 36;
-    sun.shadow.camera.top = 40;
-    sun.shadow.camera.bottom = -36;
-    sun.shadow.camera.far = 85;
+    // Frustum orto simetris ±43 × ±43: menutupi proyeksi penuh tangki ini
+    // (±40,6 × ±40,5) dengan margin kecil, tanpa kliping pojok lantai seperti
+    // frustum asimetris lama (±50 × 46/-34) yang juga boros texel shadow.
+    // far 100 menutupi jarak matahari ke sudut tangki terjauh dari target.
+    sun.shadow.camera.left = -43;
+    sun.shadow.camera.right = 43;
+    sun.shadow.camera.top = 43;
+    sun.shadow.camera.bottom = -43;
+    sun.shadow.camera.far = 100;
     sun.shadow.camera.near = 0.1;
     sun.shadow.bias = -0.0006;
     scene.add(sun);
-    // Target di pusat tangki: frustum menutupi proyeksi penuh tangki 60x36x22
-    // (vertikal asimetris -30..+34 dari pusat cahaya, tanpa kliping sudut).
+    // Target di pusat tangki: frustum menutupi proyeksi penuh tangki
+    // (halfX & height baru), tanpa kliping sudut.
     sun.target.position.set(0, TANK.height / 2, 0);
     scene.add(sun.target);
     const fill = new THREE.PointLight(0x67e8f9, 30, 60, 1.6);
-    fill.position.set(-12, 9, -7);
+    this.fill = fill;
+    fill.position.set(-TANK.halfX * 0.4, TANK.height * 0.4, -TANK.halfZ * 0.3);
     scene.add(fill);
 
     // --- Lantai pasir bergelombang dengan variasi warna per-vertex -------
@@ -90,10 +179,10 @@ export class World {
     }
     floorGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     floorGeo.computeVertexNormals();
-    const floor = new THREE.Mesh(
-      floorGeo,
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }),
-    );
+    // Disimpan sebagai field: tint tema di setTheme() hanya mengubah color
+    // material ini (yang mengalikan vertex colors), bukan geometri lantai.
+    this.sandMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+    const floor = new THREE.Mesh(floorGeo, this.sandMat);
     floor.receiveShadow = true;
     scene.add(floor);
 
@@ -156,7 +245,13 @@ export class World {
     const rockMats = [0x6b7280, 0x78716c, 0x57534e].map(
       (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95, flatShading: true }),
     );
-    for (let i = 0; i < 14; i++) {
+    // 14 -> 38 batu sebar (~2,7×): sebagian tetap di tepi, sisanya menyebar
+    // ke zona tengah tangki supaya lantainya yang 5,3× lebih luas tidak kosong.
+    // Geometri batu dikumpulkan per material lalu digabung seperti batu gua
+    // (3 mesh, bukan 38): transform tiap batu diterapkan ke geometri sebelum
+    // merge, sedangkan collider tetap dibuat per batu dari data yang sama.
+    const scatterRockGeosByMat: THREE.BufferGeometry[][] = rockMats.map(() => []);
+    for (let i = 0; i < 38; i++) {
       const r = 0.7 + rand() * 1.5;
       const geo = new THREE.IcosahedronGeometry(r, 1);
       const p = geo.attributes.position as THREE.BufferAttribute;
@@ -173,24 +268,57 @@ export class World {
         p.setXYZ(v, p.getX(v) * jitter, p.getY(v) * jitter * 0.75, p.getZ(v) * jitter);
       }
       geo.computeVertexNormals();
-      const rock = new THREE.Mesh(geo, rockMats[i % rockMats.length]);
-      const edge = rand();
-      const x = edge < 0.5 ? -TANK.halfX + 1 + rand() * 3 : TANK.halfX - 1 - rand() * 3;
-      const z = (rand() - 0.5) * (TANK.halfZ * 2 - 2);
-      rock.position.set(x, r * 0.35, i > 6 ? (rand() - 0.5) * 4 : z);
-      rock.rotation.y = rand() * Math.PI * 2;
-      rock.castShadow = true;
-      rock.receiveShadow = true;
-      scene.add(rock);
+      const scatter = rand();
+      let x: number;
+      let z: number;
+      if (scatter < 0.45) {
+        // Tepi kiri/kanan seperti semula.
+        x = scatter < 0.225 ? -TANK.halfX + 1 + rand() * 3 : TANK.halfX - 1 - rand() * 3;
+        z = (rand() - 0.5) * (TANK.halfZ * 2 - 2);
+      } else {
+        // Sebaran tengah tangki: x/z bebas di seluruh lantai.
+        x = (rand() - 0.5) * (TANK.halfX * 2 - 4);
+        z = (rand() - 0.5) * (TANK.halfZ * 2 - 4);
+      }
+      // Mulut/isi gua & jalur spawn sub dihindari (batu tidak boleh menutupnya).
+      [x, z] = avoidDecorZones(x, z);
+      const rockPos = new THREE.Vector3(x, r * 0.35, z);
+      // Transform mesh lama (posisi/rotasi-Y) diterapkan ke geometri sebelum
+      // merge: matrix compose = T · R · S, sama seperti batu gua di bawah.
+      // Urutan konsumsi rand() sama seperti semula (rotasi sesudah posisi).
+      geo.applyMatrix4(
+        new THREE.Matrix4().compose(
+          rockPos,
+          new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rand() * Math.PI * 2, 0)),
+          new THREE.Vector3(1, 1, 1),
+        ),
+      );
+      scatterRockGeosByMat[i % rockMats.length].push(geo);
+      // Satu collider per batu sebar: pusat & radius TIDAK berubah dari
+      // versi mesh individual (pusat dari posisi batu yang sama).
       this.decorColliders.push({
-        center: rock.position.clone().setY(rock.position.y + 0.3),
+        center: rockPos.clone().setY(rockPos.y + 0.3),
         radius: r * 1.15,
       });
     }
+    // Gabung per material: 38 batu sebar kini 3 mesh (satu per rockMats).
+    // castShadow/receiveShadow sama seperti semula.
+    scatterRockGeosByMat.forEach((geos, mi) => {
+      const merged = mergeGeometries(geos);
+      geos.forEach((g) => g.dispose());
+      if (merged) {
+        const scatterRocks = new THREE.Mesh(merged, rockMats[mi]);
+        scatterRocks.castShadow = true;
+        scatterRocks.receiveShadow = true;
+        scene.add(scatterRocks);
+      }
+    });
 
     // --- Karang bercabang ---------------------------------------------------
     const coralColors = [0xff6b9d, 0xffa94d, 0xb197fc, 0xffd43b, 0x63e6be];
-    for (let i = 0; i < 12; i++) {
+    // 16 -> 48 kluster (3×): termasuk penyebaran baru di zona tengah tangki,
+    // bukan hanya menempel dinding kiri/kanan seperti semula.
+    for (let i = 0; i < 48; i++) {
       const color = coralColors[i % coralColors.length];
       const mat = new THREE.MeshStandardMaterial({
         color,
@@ -198,6 +326,9 @@ export class World {
         emissiveIntensity: 0.18,
         roughness: 0.6,
       });
+      // Warna dasar disimpan supaya tint tema selalu dihitung dari warna asal,
+      // bukan menumpuk hasil tint sebelumnya saat tema diganti berkali-kali.
+      this.coralMats.push({ mat, base: new THREE.Color(color) });
       const cluster = new THREE.Group();
       const branches = 3 + Math.floor(rand() * 3);
       // Semua cabang digabung jadi SATU mesh per kluster (bukan 4 mesh/cabang).
@@ -236,12 +367,21 @@ export class World {
       const coralMerged = mergeGeometries(coralGeos);
       coralGeos.forEach((g) => g.dispose());
       if (coralMerged) cluster.add(new THREE.Mesh(coralMerged, mat));
-      const side = rand() < 0.5 ? -1 : 1;
-      cluster.position.set(
-        side * (TANK.halfX - 1.5 - rand() * 3),
-        0.15,
-        (rand() - 0.5) * (TANK.halfZ * 2 - 3),
-      );
+      let coralX: number;
+      let coralZ: number;
+      if (rand() < 0.45) {
+        // Zona tengah: menyebar di bagian dalam tangki, bukan di dinding.
+        coralX = (rand() - 0.5) * (TANK.halfX * 1.1);
+        coralZ = (rand() - 0.5) * (TANK.halfZ * 2 - 5);
+      } else {
+        const side = rand() < 0.5 ? -1 : 1;
+        coralX = side * (TANK.halfX - 1.5 - rand() * 3);
+        coralZ = (rand() - 0.5) * (TANK.halfZ * 2 - 3);
+      }
+      // Sama seperti batu acak: karang tidak boleh tumbuh di mulut/isi gua
+      // maupun di jalur spawn sub tengah-depan.
+      [coralX, coralZ] = avoidDecorZones(coralX, coralZ);
+      cluster.position.set(coralX, 0.15, coralZ);
       scene.add(cluster);
       this.decorColliders.push({
         center: cluster.position.clone().setY(cluster.position.y + 0.9),
@@ -252,7 +392,9 @@ export class World {
     // --- Rumput laut (bergoyang) -------------------------------------------
     const grassMat = new THREE.MeshStandardMaterial({ color: 0x2b7a4b, roughness: 0.8, flatShading: true });
     const grassMat2 = new THREE.MeshStandardMaterial({ color: 0x35965a, roughness: 0.8, flatShading: true });
-    for (let i = 0; i < 36; i++) {
+    // 49 -> 137 rumpun (~2,8×): rumput sudah menyebar penuh, kini dengan
+    // kepadatan mendekati tangki lama dan tetap menghindari gua & jalur spawn.
+    for (let i = 0; i < 137; i++) {
       const clump = new THREE.Group();
       const blades = 3 + Math.floor(rand() * 3);
       // Bilah digabung per material dalam satu mesh per rumpun (tetap bergoyang utuh).
@@ -279,9 +421,10 @@ export class World {
         geos.forEach((g) => g.dispose());
         if (merged) clump.add(new THREE.Mesh(merged, mi === 0 ? grassMat2 : grassMat));
       });
-      const x = (rand() - 0.5) * (TANK.halfX * 2 - 3);
-      const z = (rand() - 0.5) * (TANK.halfZ * 2 - 3);
-      clump.position.set(x, 0.1, z);
+      let gx = (rand() - 0.5) * (TANK.halfX * 2 - 3);
+      let gz = (rand() - 0.5) * (TANK.halfZ * 2 - 3);
+      [gx, gz] = avoidDecorZones(gx, gz);
+      clump.position.set(gx, 0.1, gz);
       scene.add(clump);
       this.grass.push({ group: clump, phase: rand() * Math.PI * 2 });
     }
@@ -313,6 +456,176 @@ export class World {
       this.grass.push({ group: kelp, phase: rand() * Math.PI * 2 });
     }
 
+    // --- Gua kecil di dinding kanan (rumah peti harta karun) ----------------
+    // Mulut gua menghadap -X ke tengah tangki, selebar ±5 unit di antara
+    // batu mulut bawah (pusat z ±4,0, radius collider ±1,6): sub bisa masuk
+    // dengan nyaman sampai ke peti di ujung belakang gua. Batu cincin hanya
+    // di belakang/atas/samping mulut — sengaja TIDAK ada batu maupun
+    // collider di celah mulut dan di rongga tengah, supaya jalur sub bebas.
+    const caveRockSpecs = [
+      // dx, y, dz, r, skala pipih (sx, sy, sz): cincin melengkung di atas
+      // dan samping mulut, melanjut ke belakang sampai penutup timur gua.
+      { dx: -2.2, y: 4.6, dz: 0, r: 1.9, sx: 1.0, sy: 0.8, sz: 1.3 }, // atas mulut
+      { dx: -2.2, y: 3.7, dz: -2.9, r: 1.7, sx: 0.95, sy: 0.9, sz: 1.05 }, // sudut atas mulut (z-)
+      { dx: -2.2, y: 3.7, dz: 2.9, r: 1.7, sx: 0.95, sy: 0.9, sz: 1.05 }, // sudut atas mulut (z+)
+      { dx: -2.4, y: 1.5, dz: -4.0, r: 1.8, sx: 1.0, sy: 0.95, sz: 0.95 }, // sisi mulut (z-)
+      { dx: -2.4, y: 1.5, dz: 4.0, r: 1.8, sx: 1.0, sy: 0.95, sz: 0.95 }, // sisi mulut (z+)
+      { dx: 0.8, y: 4.8, dz: 0, r: 2.0, sx: 1.35, sy: 0.75, sz: 1.35 }, // langit-langit tengah
+      { dx: 3.2, y: 4.4, dz: 0, r: 1.9, sx: 1.1, sy: 0.8, sz: 1.3 }, // langit-langit belakang
+      { dx: 2.6, y: 1.6, dz: -3.9, r: 1.8, sx: 1.0, sy: 0.95, sz: 0.95 }, // sisi belakang (z-)
+      { dx: 2.6, y: 1.6, dz: 3.9, r: 1.8, sx: 1.0, sy: 0.95, sz: 0.95 }, // sisi belakang (z+)
+      { dx: 4.9, y: 2.5, dz: 0, r: 1.9, sx: 0.8, sy: 1.05, sz: 1.3 }, // penutup belakang (timur, di belakang ayunan tutup peti terbuka)
+    ];
+    // Geometri batu cincin (+ stalaktit di bawah) dikumpulkan per material
+    // lalu digabung jadi ≤3 mesh: transform tiap batu diterapkan ke geometri
+    // sebelum merge, sedangkan collider per batu tetap dibuat terpisah.
+    const caveGeosByMat: THREE.BufferGeometry[][] = [[], [], []];
+    for (let i = 0; i < caveRockSpecs.length; i++) {
+      const spec = caveRockSpecs[i];
+      const geo = new THREE.IcosahedronGeometry(spec.r, 1);
+      const p = geo.attributes.position as THREE.BufferAttribute;
+      // Jitter per posisi unik seperti batu acak di atas: muka tidak retak.
+      const disp = new Map<string, number>();
+      for (let v = 0; v < p.count; v++) {
+        const key = `${p.getX(v).toFixed(3)},${p.getY(v).toFixed(3)},${p.getZ(v).toFixed(3)}`;
+        let jitter = disp.get(key);
+        if (jitter === undefined) {
+          jitter = 0.85 + rand() * 0.3;
+          disp.set(key, jitter);
+        }
+        p.setXYZ(v, p.getX(v) * jitter, p.getY(v) * jitter * 0.75, p.getZ(v) * jitter);
+      }
+      geo.computeVertexNormals();
+      // Transform mesh lama (posisi/rotasi-Y/skala) diterapkan ke geometri:
+      // matrix compose = T · R · S, sama dengan urutan transform Three.js.
+      const rockPos = new THREE.Vector3(caveCenterX + spec.dx, spec.y, caveCenterZ + spec.dz);
+      const rockMatrix = new THREE.Matrix4().compose(
+        rockPos,
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rand() * Math.PI * 2, 0)),
+        new THREE.Vector3(spec.sx, spec.sy, spec.sz),
+      );
+      geo.applyMatrix4(rockMatrix);
+      caveGeosByMat[i % caveGeosByMat.length].push(geo);
+      // Satu collider per batu cincin (radius ±0,9 ukuran batu); celah
+      // mulut & rongga tengah sengaja kosong agar sub bisa masuk ke peti.
+      // Posisi & radius collider TIDAK berubah dari versi mesh individual.
+      this.decorColliders.push({ center: rockPos.clone(), radius: spec.r * 0.9 });
+    }
+
+    // Interior gelap BackSide: dari luar hanya dinding jauhnya yang terlihat
+    // lewat mulut (dinding dekat ter-culled), dari dalam terasa seperti
+    // rongga sungguhan. castShadow sengaja mati: bola ini tidak boleh
+    // menaungi guanya sendiri. Bola parsial beririsan-baji: arah -X pada
+    // SphereGeometry Three.js berada di phi ≈ 0 (x = -r·cos(phi)·sin(theta)),
+    // jadi phiStart 0,55 dengan phiLength 2π-1,1 membuang baji selebar
+    // ~1,1 rad yang menghadap mulut gua (-X) — dari dalam kini ada bukaan
+    // nyata ke arah pintu keluar, bukan dinding gelap penuh.
+    const caveInterior = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 28, 20, 0.55, Math.PI * 2 - 1.1),
+      new THREE.MeshStandardMaterial({ color: 0x1c242e, roughness: 1, metalness: 0, side: THREE.BackSide }),
+    );
+    caveInterior.scale.set(3.6, 2.8, 3.0);
+    // Pusat dinaikkan 1,6 -> 2,0: dasar bola (pusat - skalaY 2,8 = -0,8)
+    // tetap terkubur di pasir tapi tidak jauh di bawahnya.
+    caveInterior.position.set(caveCenterX + 1.2, 2.0, caveCenterZ);
+    scene.add(caveInterior);
+
+    // Cahaya hangat di dalam gua (pantulan emas peti): warnanya tetap di
+    // semua tema, tetapi intensitasnya disimpan sebagai field dan khusus
+    // tema Gua Biolume diturunkan di setTheme() (×0,35) supaya interior
+    // tema gelap itu tidak diterangi lampu gua yang terlalu terang.
+    const caveLight = new THREE.PointLight(0xffc98a, CAVE_LIGHT_BASE_INTENSITY, 13, 1.7);
+    this.caveLight = caveLight;
+    caveLight.position.set(caveCenterX + 1.0, 3.0, caveCenterZ);
+    scene.add(caveLight);
+
+    // Stalaktit dari langit-langit gua (visual saja, tanpa collider):
+    // posisinya di atas jalur sub, jadi tidak perlu menghalangi gerakan.
+    for (const [sx, sz, len] of [
+      [-0.6, -1.1, 1.5],
+      [2.2, 1.3, 1.25],
+    ] as const) {
+      const coneGeo = new THREE.ConeGeometry(0.34, len, 7);
+      // Cone berindeks sedangkan icosahedron tidak: samakan dulu dengan
+      // toNonIndexed() supaya mergeGeometries menerima gabungannya.
+      const stalactiteGeo = coneGeo.toNonIndexed();
+      coneGeo.dispose();
+      // Rotasi-Z π (ujung cone mengarah ke bawah) + posisi diterapkan ke geometri.
+      stalactiteGeo.applyMatrix4(
+        new THREE.Matrix4().compose(
+          new THREE.Vector3(caveCenterX + sx, 4.35 - len / 2, caveCenterZ + sz),
+          new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI)),
+          new THREE.Vector3(1, 1, 1),
+        ),
+      );
+      caveGeosByMat[1].push(stalactiteGeo);
+    }
+    // Gabung per material: 10 batu cincin + 2 stalaktit kini ≤3 mesh batu,
+    // bukan 12 mesh individual. castShadow/receiveShadow sama seperti semula.
+    caveGeosByMat.forEach((geos, mi) => {
+      const merged = mergeGeometries(geos);
+      geos.forEach((g) => g.dispose());
+      if (merged) {
+        const caveRocks = new THREE.Mesh(merged, rockMats[mi]);
+        caveRocks.castShadow = true;
+        caveRocks.receiveShadow = true;
+        scene.add(caveRocks);
+      }
+    });
+
+    // Jamur bercahaya kecil di dekat mulut sebagai aksen bioluminesen.
+    const mushroomMats = [0x22d3ee, 0xc084fc].map(
+      (c) =>
+        new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.4, roughness: 0.5 }),
+    );
+    const mushroomSpecs = [
+      [-3.3, -2.1, 0.3],
+      [-2.7, 2.3, 0.24],
+      [-1.5, -2.5, 0.34],
+      [-1.1, 1.9, 0.26],
+      [0.6, -2.4, 0.22],
+    ] as const;
+    // Batang pucat kecil di bawah tiap kubah: tanpa batang, jamur terbaca
+    // sebagai bola menyala saja, bukan jamur.
+    const mushroomStemMat = new THREE.MeshStandardMaterial({ color: 0xe8dcc8, roughness: 0.9 });
+    // Geometri jamur dikumpulkan per material lalu digabung seperti batu gua:
+    // batang krem jadi 1 mesh dan tiap warna kubah jadi 1 mesh (total 3 mesh,
+    // bukan 10). Transform posisi/skala tiap jamur diterapkan ke geometri
+    // sebelum merge, jadi posisi akhir tiap jamur tidak berubah.
+    const mushroomStemGeos: THREE.BufferGeometry[] = [];
+    const mushroomCapGeosByMat: THREE.BufferGeometry[][] = mushroomMats.map(() => []);
+    mushroomSpecs.forEach(([mdx, mdz, mr], i) => {
+      const stemH = mr * 1.1;
+      const stemGeo = new THREE.CylinderGeometry(mr * 0.32, mr * 0.45, stemH, 8);
+      // Kaki batang sedikit terkubur di pasir: y grup lama (0,05) + y lokal batang.
+      stemGeo.applyMatrix4(
+        new THREE.Matrix4().compose(
+          new THREE.Vector3(caveCenterX + mdx, 0.05 + stemH / 2 - mr * 0.1, caveCenterZ + mdz),
+          new THREE.Quaternion(),
+          new THREE.Vector3(1, 1, 1),
+        ),
+      );
+      mushroomStemGeos.push(stemGeo);
+      const capGeo = new THREE.SphereGeometry(mr, 10, 8);
+      // Kubah bertumpu di batang (bukan bola di pasir) dan dipipihkan (skala y 0,75).
+      capGeo.applyMatrix4(
+        new THREE.Matrix4().compose(
+          new THREE.Vector3(caveCenterX + mdx, 0.05 + stemH * 0.8 + mr * 0.75, caveCenterZ + mdz),
+          new THREE.Quaternion(),
+          new THREE.Vector3(1, 0.75, 1),
+        ),
+      );
+      mushroomCapGeosByMat[i % mushroomMats.length].push(capGeo);
+    });
+    const mushroomMergedStems = mergeGeometries(mushroomStemGeos);
+    mushroomStemGeos.forEach((g) => g.dispose());
+    if (mushroomMergedStems) scene.add(new THREE.Mesh(mushroomMergedStems, mushroomStemMat));
+    mushroomCapGeosByMat.forEach((geos, mi) => {
+      const merged = mergeGeometries(geos);
+      geos.forEach((g) => g.dispose());
+      if (merged) scene.add(new THREE.Mesh(merged, mushroomMats[mi]));
+    });
+
     // --- Peti harta karun (dekorasi klasik akuarium) ------------------------
     const chest = new THREE.Group();
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.85 });
@@ -326,8 +639,10 @@ export class World {
     const lid = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.22, 1.2), woodMat);
     lid.position.set(0, 0.11, 0.6);
     lidPivot.add(lid);
-    lidPivot.rotation.x = -0.55;
+    // Awalnya tertutup rapat; Game membukanya lewat setChestOpen().
+    lidPivot.rotation.x = CHEST_CLOSED_ANGLE;
     chest.add(lidPivot);
+    this.lidPivot = lidPivot;
     for (const bx of [-0.6, 0, 0.6]) {
       const band = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.0, 1.26), goldMat);
       band.position.set(bx, 0.48, 0);
@@ -336,19 +651,23 @@ export class World {
     const spillGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.08, 14);
     for (let i = 0; i < 7; i++) {
       const coin = new THREE.Mesh(spillGeo, goldMat);
-      coin.position.set((rand() - 0.5) * 1.6, 0.08 + rand() * 0.5, 0.7 + rand() * 0.7);
+      // y lokal 0,02-0,14 (sebelumnya 0,08-0,58 melayang): peti di y 0,15 dan
+      // pasir sekitarnya ±0,32 dunia, jadi koin kini menumpuk di pasir.
+      coin.position.set((rand() - 0.5) * 1.6, 0.02 + rand() * 0.12, 0.7 + rand() * 0.7);
       coin.rotation.set(rand() * 0.6, rand() * Math.PI, rand() * 0.6);
       chest.add(coin);
     }
-    chest.position.set(-TANK.halfX + 3.2, 0.15, -TANK.halfZ + 3);
-    chest.rotation.y = 0.6;
+    // Peti pindah ke belakang dalam gua, menghadap mulut gua (-X):
+    // depan lokal peti adalah +Z, jadi rotasi -PI/2 memetakkannya ke -X.
+    chest.position.set(caveCenterX + 2.5, 0.15, caveCenterZ);
+    chest.rotation.y = -Math.PI / 2;
     // Asal aliran gelembung peti disalin dari sini (sumber posisi tunggal).
     this.chestOrigin.copy(chest.position);
+    // Posisi final peti untuk Game (burst/reward) dibuat di konstruktor ini.
+    this.caveChestPos = chest.position.clone();
     scene.add(chest);
-    this.decorColliders.push({
-      center: chest.position.clone().setY(chest.position.y + 0.7),
-      radius: 1.7,
-    });
+    // Sengaja tanpa collider: sub harus bisa mendekati peti untuk membuka;
+    // yang menghalangi hanya batu cincin gua di sekelilingnya.
 
     // Sulur menggantung dari permukaan di sudut-sudut — mengisi ruang atas tangki besar.
     const vinePositions: Array<[number, number]> = [
@@ -383,11 +702,12 @@ export class World {
       this.grass.push({ group: vine, phase: rand() * Math.PI * 2 });
     }
 
-    // Batu tinggi di sudut belakang untuk siluet kedalaman.
+    // Batu tinggi di sudut belakang untuk siluet kedalaman (margin dari
+    // dinding diturunkan dari TANK, bukan koordinat absolut tangki lama).
     for (const [rx, rz, rs] of [
-      [-21, -12.5, 2.2],
-      [20, -13, 2.6],
-      [22.5, -12, 1.8],
+      [-(TANK.halfX - 9), -(TANK.halfZ - 5.5), 2.2],
+      [TANK.halfX - 10, -(TANK.halfZ - 5), 2.6],
+      [TANK.halfX - 7.5, -(TANK.halfZ - 6), 1.8],
     ] as const) {
       const tall = new THREE.Mesh(new THREE.IcosahedronGeometry(rs, 1), rockMats[0]);
       tall.scale.set(1, 1.7, 1);
@@ -415,28 +735,35 @@ export class World {
         wrap.scale.y = 0.45; // pipihkan vertikal: bintang laut rebah di pasir
         star.add(wrap);
       }
-      star.position.set((rand() - 0.5) * (TANK.halfX * 2 - 6), 0.22, (rand() - 0.5) * (TANK.halfZ * 2 - 6));
+      let starX = (rand() - 0.5) * (TANK.halfX * 2 - 6);
+      let starZ = (rand() - 0.5) * (TANK.halfZ * 2 - 6);
+      // Sama seperti batu/karang/rumput: bintang laut tidak boleh mendarat
+      // di mulut/isi gua (termasuk peti) atau di jalur spawn sub.
+      [starX, starZ] = avoidDecorZones(starX, starZ);
+      star.position.set(starX, 0.22, starZ);
       scene.add(star);
     }
 
     // --- Kerang: setengah bola gepeng tersebar di pasir ----------------------
-    // 12 cangkang digabung per warna jadi 2 mesh (bukan 12 draw call).
+    // Cangkang digabung per warna jadi 2 mesh (bukan puluhan draw call);
+    // jumlah 27 -> 76 (~2,8×) mengikuti pembesaran lantai tangki.
     const shellMats = [
       new THREE.MeshStandardMaterial({ color: 0xf2c4a7, roughness: 0.55 }),
       new THREE.MeshStandardMaterial({ color: 0xe9dcc0, roughness: 0.6 }),
     ];
     const shellByMat: THREE.BufferGeometry[][] = [[], []];
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 76; i++) {
       const s = 0.7 + rand() * 0.9;
       const shellGeo = new THREE.SphereGeometry(0.32, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
       shellGeo.scale(s, s * 0.38, s * 0.85); // gepeng: kubah rendah rebah di pasir
       shellGeo.rotateX((rand() - 0.5) * 0.3);
       shellGeo.rotateY(rand() * Math.PI * 2);
-      shellGeo.translate(
-        (rand() - 0.5) * (TANK.halfX * 2 - 6),
-        0.18,
-        (rand() - 0.5) * (TANK.halfZ * 2 - 6),
-      );
+      let shellX = (rand() - 0.5) * (TANK.halfX * 2 - 6);
+      let shellZ = (rand() - 0.5) * (TANK.halfZ * 2 - 6);
+      // Sama seperti batu/karang/rumput: kerang tidak boleh menimpa
+      // peti/jamur di gua atau jatuh di jalur spawn sub.
+      [shellX, shellZ] = avoidDecorZones(shellX, shellZ);
+      shellGeo.translate(shellX, 0.18, shellZ);
       shellByMat[i % 2].push(shellGeo);
     }
     shellByMat.forEach((geos, mi) => {
@@ -450,16 +777,20 @@ export class World {
     });
 
     // --- Gugus kerikil kecil -------------------------------------------------
-    // 6 gugus x 5-7 icosahedron kecil digabung jadi SATU mesh di pasir.
+    // Gugus x 5-7 icosahedron kecil digabung jadi SATU mesh di pasir
+    // (14 -> 40 gugus, ~2,9×, mengikuti pembesaran lantai tangki).
     const pebbleMat = new THREE.MeshStandardMaterial({
       color: 0x8a7f72,
       roughness: 1,
       flatShading: true,
     });
     const pebbleGeos: THREE.BufferGeometry[] = [];
-    for (let c = 0; c < 10; c++) {
-      const cx = (rand() - 0.5) * (TANK.halfX * 2 - 6);
-      const cz = (rand() - 0.5) * (TANK.halfZ * 2 - 6);
+    for (let c = 0; c < 40; c++) {
+      let cx = (rand() - 0.5) * (TANK.halfX * 2 - 6);
+      let cz = (rand() - 0.5) * (TANK.halfZ * 2 - 6);
+      // Pusat gugus ikut dihindari dari gua/peti/jamur & jalur spawn sub,
+      // sama seperti dekorasi lantai lain yang memakai helper ini.
+      [cx, cz] = avoidDecorZones(cx, cz);
       const count = 5 + Math.floor(rand() * 3);
       for (let p = 0; p < count; p++) {
         const r = 0.1 + rand() * 0.18;
@@ -544,7 +875,7 @@ export class World {
       const mat = rayBaseMat.clone();
       this.rayMats.push({ mat, phase: (i / 5) * Math.PI * 2 });
       const ray = new THREE.Mesh(rayGeo, mat);
-      ray.position.set(-(TANK.halfX - 8) + i * ((TANK.halfX - 8) / 2) + rand() * 3, TANK.height / 2, (rand() - 0.5) * 12);
+      ray.position.set(-(TANK.halfX - 8) + i * ((TANK.halfX - 8) / 2) + rand() * 3, TANK.height / 2, (rand() - 0.5) * (TANK.halfZ * 0.8));
       ray.rotation.z = 0.3;
       ray.rotation.y = 0.35; // semua bidang paralel: tidak ada perpotongan antar-bidang (artefak lensa)
       ray.renderOrder = 3;
@@ -607,6 +938,67 @@ export class World {
       });
     }
     scene.add(this.bubbleMesh);
+
+    // Tema default episode pertama — nilai awal lampu di atas sama dengan
+    // TANK_THEMES[0]; panggilan ini memastikan keduanya tidak pernah meleset.
+    this.setTheme(0);
+  }
+
+  /**
+   * Ganti tema tangki per episode (index di-wrap modulo 4;
+   * nilai non-finite jatuh ke tema 0). Background/fog, warna+intensitas
+   * lampu, tint material pasir & karang (via material.color yang mengalikan
+   * vertex colors/diffuse — vertex colors tidak diubah), dan intensitas
+   * lampu gua yang berubah — geometri dan collider tidak disentuh agar
+   * pergantian tema tetap murah.
+   */
+  setTheme(index: number): void {
+    const safeIndex = Number.isFinite(index) ? Math.floor(index) : 0;
+    const theme = TANK_THEMES[((safeIndex % TANK_THEMES.length) + TANK_THEMES.length) % TANK_THEMES.length];
+    const background = this.scene.background;
+    if (background instanceof THREE.Color) {
+      background.setHex(theme.background);
+    }
+    const fog = this.scene.fog;
+    if (fog) {
+      fog.color.setHex(theme.background);
+    }
+    this.sun.color.setHex(theme.sunColor);
+    this.sun.intensity = theme.sunIntensity;
+    this.hemisphere.color.setHex(theme.hemiSky);
+    this.hemisphere.groundColor.setHex(theme.hemiGround);
+    this.hemisphere.intensity = theme.hemiIntensity;
+    this.fill.color.setHex(theme.fillColor);
+    this.fill.intensity = theme.fillIntensity;
+    // Tint material: color mengalikan vertex colors pasir / warna dasar
+    // karang, jadi cukup setHex/copy dari warna dasar (idempoten antar tema).
+    this.sandMat.color.setHex(theme.sandTint);
+    const coralTint = new THREE.Color(theme.coralTint);
+    for (const entry of this.coralMats) {
+      entry.mat.color.copy(entry.base).multiply(coralTint);
+      // Emissive asli karang = warna dasarnya, jadi ikut ditint dari salinan
+      // warna dasar (bukan ditumpuk) supaya pijar tidak tetap oranye asal.
+      entry.mat.emissive.copy(entry.base).multiply(coralTint);
+    }
+    // Tema Gua Biolume (skala 0,35) sengaja meredupkan lampu gua.
+    this.caveLight.intensity = CAVE_LIGHT_BASE_INTENSITY * theme.caveLightScale;
+  }
+
+  /**
+   * Buka/tutup peti gua: hanya mengganti sudut target tutupnya.
+   * Gerakan fisiknya (lerp di update) tidak tahu apa-apa soal reward —
+   * Game yang memutuskan kapan peti boleh terbuka.
+   */
+  setChestOpen(open: boolean): void {
+    this.chestTargetAngle = open ? CHEST_OPEN_ANGLE : CHEST_CLOSED_ANGLE;
+  }
+
+  /**
+   * Goyang tutup peti ±0,12 rad selama 0,6 dtk (tangki gagal membuka).
+   * Murni visual: tidak mengubah sudut target, hanya offset sesaat di update().
+   */
+  rattleChest(): void {
+    this.chestRattleRemaining = CHEST_RATTLE_DURATION;
   }
 
   update(dt: number, t: number, reducedMotion = false): void {
@@ -614,6 +1006,29 @@ export class World {
     for (const clump of this.grass) {
       clump.group.rotation.z = Math.sin(t * 0.9 + clump.phase) * 0.09 * sway;
       clump.group.rotation.x = Math.cos(t * 0.7 + clump.phase) * 0.06 * sway;
+    }
+
+    // Tutup peti: di-damp menuju sudut target (~3/dtk). reducedMotion =
+    // langsung ke target & tanpa rattle (mengikuti pola file ini: gerak
+    // berulang dimatikan, bukan diperlambat). Offset rattle ditambahkan
+    // sesaat di atas sudut dasar lalu meluruh ke 0 di akhir 0,6 dtk.
+    if (reducedMotion) {
+      this.lidPivot.rotation.x = this.chestTargetAngle;
+    } else {
+      this.lidPivot.rotation.x = THREE.MathUtils.damp(
+        this.lidPivot.rotation.x,
+        this.chestTargetAngle,
+        3,
+        dt,
+      );
+    }
+    if (this.chestRattleRemaining > 0) {
+      this.chestRattleRemaining = Math.max(0, this.chestRattleRemaining - dt);
+      if (!reducedMotion) {
+        const progress = 1 - this.chestRattleRemaining / CHEST_RATTLE_DURATION;
+        this.lidPivot.rotation.x +=
+          Math.sin(progress * Math.PI * 6) * CHEST_RATTLE_AMPLITUDE * (1 - progress);
+      }
     }
 
     for (let i = 0; i < this.bubbles.length; i++) {

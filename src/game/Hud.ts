@@ -1,10 +1,12 @@
 import {
+  BONUS_DEFS,
   FISH_KINDS,
   SHOP_ORDER,
   UPGRADES,
   fishCost,
   quotaForLevel,
   upgradeCost,
+  type BonusId,
   type FishKindId,
   type UpgradeDef,
 } from "./types";
@@ -17,6 +19,11 @@ interface HudCallbacks {
   onMuteToggle: () => void;
   onHelp: () => void;
   onTouch: (key: string, down: boolean) => void;
+  onBonusChoice: (id: BonusId) => void;
+  onFavorite: () => void;
+  onPhoto: () => void;
+  onPrestige: () => void;
+  onUltrabait: () => void;
 }
 
 export interface HudState {
@@ -37,6 +44,11 @@ export interface HudState {
   eggDirDeg: number | null;
   wadsworthOwned: boolean;
   wadsworthCost: number;
+  fragments: number;
+  ultrabait: number;
+  prestigeReady: boolean;
+  prestigeArmed: boolean;
+  favoriteOn: boolean;
 }
 
 interface BannerItem {
@@ -57,13 +69,27 @@ export class Hud {
   private quotaStatEl: HTMLElement;
   private quotaMilestoneTimer = 0;
   private fishEl: HTMLElement;
+  private fragEl: HTMLElement;
   private foodFillEl: HTMLElement;
+  private foodStatEl: HTMLElement;
   private eggBtn: HTMLButtonElement;
+  private ultraBtn: HTMLButtonElement;
+  private ultraLabelEl: HTMLElement;
+  private favBtn: HTMLButtonElement;
+  private photoBtn: HTMLButtonElement;
+  private prestigeBtn: HTMLButtonElement;
+  private bonusOverlayEl: HTMLElement;
+  private bonusCardsEl: HTMLElement;
+  private rootEl: HTMLElement;
+  private cb: HudCallbacks;
   private muteBtn: HTMLButtonElement;
   private bannerEl: HTMLElement;
   private bannerMainEl: HTMLElement;
   private bannerSubEl: HTMLElement;
   private bannerTimer = 0;
+  private bannerTimerStartedAt = 0;
+  private bannerDuration = 0;
+  private bannerPausedRemaining = -1;
   private currentPriority = 0;
   private currentItem: BannerItem | null = null;
   private bannerQueue: BannerItem[] = [];
@@ -72,10 +98,11 @@ export class Hud {
   private eggDirEl: HTMLElement;
   private eggArrowEl: HTMLElement;
 
-  private fishBtns = new Map<FishKindId, { btn: HTMLButtonElement; cost: HTMLElement; owned: HTMLElement }>();
-  private upgradeBtns = new Map<UpgradeDef["id"], { btn: HTMLButtonElement; cost: HTMLElement; desc: HTMLElement; name: HTMLElement }>();
+  private fishBtns = new Map<FishKindId, { btn: HTMLButtonElement; cost: HTMLElement; need: HTMLElement; owned: HTMLElement }>();
+  private upgradeBtns = new Map<UpgradeDef["id"], { btn: HTMLButtonElement; cost: HTMLElement; need: HTMLElement; desc: HTMLElement; name: HTMLElement }>();
   private petBtn: HTMLButtonElement | null = null;
   private petCostEl: HTMLElement | null = null;
+  private petNeedEl: HTMLElement | null = null;
 
   private lastCoins = -1;
   private lastLevel = -1;
@@ -86,28 +113,44 @@ export class Hud {
   private lastFish = -1;
   private lastEgg = false;
   private lastMuted = false;
+  private lastFragments = -1;
+  private lastUltrabait = -1;
+  private lastPrestigeReady = false;
+  private lastPrestigeArmed = false;
+  private lastFavoriteOn = false;
+  private lastFoodPct = -1;
   private lastShopKey = "";
+  /** Elemen terfokus sebelum modal bonus; fokus dikembalikan setelah memilih. */
+  private bonusReturnFocus: HTMLElement | null = null;
 
   constructor(root: HTMLElement, cb: HudCallbacks) {
+    // Disimpan untuk setPhotoMode: root adalah #hud, kelas photo-mode hidup di sana.
+    this.rootEl = root;
+    this.cb = cb;
     root.innerHTML = `
       <div class="crosshair"></div>
       <div class="topbar">
         <div class="stat coins" id="statCoins">
           <span class="coin-icon"></span>
-          <span class="value" id="coinsVal" aria-live="polite" aria-label="Jumlah coin">0</span>
+          <span class="value" id="coinsVal" aria-label="Jumlah coin">0</span>
         </div>
         <div class="stat quota" id="statQuota">
           <div class="row"><span class="label" id="levelLbl">Level 1</span><span class="label" id="quotaTxt">0/${quotaForLevel(1)}</span></div>
           <div class="quota-bar" id="quotaBar" role="progressbar" aria-label="Kemajuan kuota level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="quota-fill" id="quotaFill"></div></div>
         </div>
         <div class="stat"><span class="label">Ikan</span><span class="value" id="fishVal">0</span></div>
+        <div class="stat"><span class="label">Pecahan</span><span class="value" id="fragVal">◆ 0/3</span></div>
         <div class="stat foodcd">
           <span class="label">Makanan</span>
           <div class="foodcd-bar" id="foodBar" role="progressbar" aria-label="Kesiapan makanan" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div class="foodcd-fill" id="foodFill"></div></div>
         </div>
       </div>
       <div class="hud-actions">
-        <button class="icon-btn" id="eggBtn" type="button">Ambil Egg (Enter)</button>
+        <button class="icon-btn" id="eggBtn" type="button">Ambil Egg <span class="key-hint">(Enter)</span></button>
+        <button class="icon-btn" id="ultraBtn" type="button"><span class="ultra-label">Ultrabait: 0</span> <span class="key-hint">(Q)</span></button>
+        <button class="icon-btn" id="favBtn" type="button">★ Favorit <span class="key-hint">(V)</span></button>
+        <button class="icon-btn" id="photoBtn" type="button" aria-pressed="false">Foto <span class="key-hint">(H)</span></button>
+        <button class="icon-btn prestige-btn" id="prestigeBtn" type="button" style="display:none">PRESTIGE</button>
         <button class="icon-btn" id="muteBtn" type="button" aria-pressed="false">Suara: ON</button>
         <button class="icon-btn" id="helpBtn" type="button">Bantuan</button>
       </div>
@@ -117,11 +160,12 @@ export class Hud {
       </div>
       <div class="egg-dir" id="eggDir" aria-hidden="true"><span id="eggArrow">&#8593;</span> EGG</div>
       <aside class="shop" id="shop" aria-label="Shop">
-        <h2>Shop · tombol 1–7</h2>
-        <div id="shopFish"></div>
-        <div id="shopUpgrades"></div>
-        <div id="shopPet"></div>
+        <h2>Shop <span class="key-hint">· tombol 1–7</span></h2>
+        <div id="shopFish"><h3 class="shop-group-title">Ikan</h3></div>
+        <div id="shopUpgrades"><h3 class="shop-group-title">Upgrade</h3></div>
+        <div id="shopPet"><h3 class="shop-group-title">Partner</h3></div>
       </aside>
+      <div class="bonus-overlay" id="bonusOverlay" hidden><div class="bonus-panel" role="dialog" aria-modal="true" aria-label="Pilih bonus egg"><h2>Pilih Bonus Egg!</h2><p>3 pecahan egg terkumpul — pilih satu:</p><div class="bonus-cards" id="bonusCards"></div></div></div>
       <div class="touch-controls">
         <div class="touch-cluster dpad">
           <span></span><button class="touch-btn" data-touch="forward" type="button" aria-label="Maju">&#9650;</button><span></span>
@@ -136,6 +180,7 @@ export class Hud {
         <div class="touch-cluster actions">
           <button class="touch-btn small" data-touch="drop" type="button" aria-label="DROP — jatuhkan makanan">DROP</button>
           <button class="touch-btn small" data-touch="laser" type="button" aria-label="LASER — tembak laser">LASER</button>
+          <button class="touch-btn small" data-touch="boost" type="button" aria-label="BOOST — dorong sub / lepas dari kraken">BOOST</button>
         </div>
       </div>
     `;
@@ -148,8 +193,17 @@ export class Hud {
     this.quotaFillEl = $("#quotaFill");
     this.quotaStatEl = $("#statQuota");
     this.fishEl = $("#fishVal");
+    this.fragEl = $("#fragVal");
     this.foodFillEl = $("#foodFill");
+    this.foodStatEl = $(".stat.foodcd");
     this.eggBtn = $("#eggBtn") as HTMLButtonElement;
+    this.ultraBtn = $("#ultraBtn") as HTMLButtonElement;
+    this.ultraLabelEl = $("#ultraBtn .ultra-label");
+    this.favBtn = $("#favBtn") as HTMLButtonElement;
+    this.photoBtn = $("#photoBtn") as HTMLButtonElement;
+    this.prestigeBtn = $("#prestigeBtn") as HTMLButtonElement;
+    this.bonusOverlayEl = $("#bonusOverlay");
+    this.bonusCardsEl = $("#bonusCards");
     this.muteBtn = $("#muteBtn") as HTMLButtonElement;
     this.bannerEl = $("#banner");
     this.bannerMainEl = $("#banner .main");
@@ -163,7 +217,36 @@ export class Hud {
       this.eggBtn.textContent = "Ambil Egg";
     }
 
+    // Jebakan fokus modal bonus: Tab/Shift+Tab berputar hanya antar kartu;
+    // klik backdrop (fokus yang jatuh ke body) mengembalikan fokus ke kartu.
+    this.bonusOverlayEl.addEventListener("keydown", (e) => {
+      if (e.key !== "Tab") return;
+      const cards = [...this.bonusCardsEl.querySelectorAll<HTMLButtonElement>(".bonus-card")];
+      if (cards.length === 0) return;
+      const first = cards[0];
+      const last = cards[cards.length - 1];
+      const active = document.activeElement;
+      const inside = cards.includes(active as HTMLButtonElement);
+      if (e.shiftKey && (active === first || !inside)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !inside)) {
+        e.preventDefault();
+        first.focus();
+      }
+    });
+    // Klik di mana pun di overlay selain kartu (backdrop/panel) mengembalikan
+    // fokus ke kartu pertama — klik panel juga menjatuhkan fokus ke body.
+    this.bonusOverlayEl.addEventListener("click", (e) => {
+      if (!(e.target as HTMLElement).closest(".bonus-card")) {
+        this.bonusCardsEl.querySelector<HTMLButtonElement>(".bonus-card")?.focus();
+      }
+    });
     this.eggBtn.addEventListener("click", () => cb.onEgg());
+    this.ultraBtn.addEventListener("click", () => cb.onUltrabait());
+    this.favBtn.addEventListener("click", () => cb.onFavorite());
+    this.photoBtn.addEventListener("click", () => cb.onPhoto());
+    this.prestigeBtn.addEventListener("click", () => cb.onPrestige());
     this.muteBtn.addEventListener("click", () => cb.onMuteToggle());
     $("#helpBtn").addEventListener("click", () => cb.onHelp());
 
@@ -174,15 +257,19 @@ export class Hud {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "shop-item";
+      // data-tier memberi aksen rarity per jenis ikan lewat CSS (batang kiri kartu).
+      btn.dataset.tier = kind;
       btn.innerHTML = `
         <span class="name"><kbd>${SHOP_ORDER.indexOf(kind) + 1}</kbd> ${def.name} <span class="owned"></span></span>
         <span class="desc">${def.blurb}</span>
-        <span class="cost"></span>`;
+        <span class="cost"></span>
+        <span class="need" aria-hidden="true"></span>`;
       btn.addEventListener("click", () => cb.onBuyFish(kind));
       fishWrap.appendChild(btn);
       this.fishBtns.set(kind, {
         btn,
         cost: btn.querySelector(".cost") as HTMLElement,
+        need: btn.querySelector(".need") as HTMLElement,
         owned: btn.querySelector(".owned") as HTMLElement,
       });
     });
@@ -196,12 +283,14 @@ export class Hud {
       btn.innerHTML = `
         <span class="name"><kbd>${SHOP_ORDER.indexOf(def.id) + 1}</kbd> ${def.name}</span>
         <span class="desc"></span>
-        <span class="cost"></span>`;
+        <span class="cost"></span>
+        <span class="need" aria-hidden="true"></span>`;
       btn.addEventListener("click", () => cb.onBuyUpgrade(def.id));
       upWrap.appendChild(btn);
       this.upgradeBtns.set(def.id, {
         btn,
         cost: btn.querySelector(".cost") as HTMLElement,
+        need: btn.querySelector(".need") as HTMLElement,
         desc: btn.querySelector(".desc") as HTMLElement,
         name: btn.querySelector(".name") as HTMLElement,
       });
@@ -215,11 +304,13 @@ export class Hud {
     petBtn.innerHTML = `
         <span class="name"><kbd>7</kbd> Wadsworth</span>
         <span class="desc">Kuda laut petir menyambar predator otomatis</span>
-        <span class="cost"></span>`;
+        <span class="cost"></span>
+        <span class="need" aria-hidden="true"></span>`;
     petBtn.addEventListener("click", () => cb.onBuyWadsworth());
     petWrap.appendChild(petBtn);
     this.petBtn = petBtn;
     this.petCostEl = petBtn.querySelector(".cost") as HTMLElement;
+    this.petNeedEl = petBtn.querySelector(".need") as HTMLElement;
 
     // Tombol sentuh: tekan-lepas meng-set flag di Input lewat callback.
     root.querySelectorAll<HTMLButtonElement>("[data-touch]").forEach((btn) => {
@@ -286,7 +377,7 @@ export class Hud {
 
   private enqueueBanner(item: BannerItem): void {
     this.bannerQueue.push(item);
-    if (this.bannerQueue.length > 4) {
+    if (this.bannerQueue.length > 8) {
       let worst = 0;
       for (let i = 1; i < this.bannerQueue.length; i++) {
         if (this.bannerQueue[i].priority < this.bannerQueue[worst].priority) worst = i;
@@ -301,34 +392,58 @@ export class Hud {
   }
 
   private displayBanner(item: BannerItem): void {
-    // Item yang tergeser oleh prioritas lebih tinggi diantrekan ulang, bukan dibuang.
-    if (this.currentItem && this.bannerEl.classList.contains("show") && item.priority > this.currentPriority) {
+    // Item yang tergeser oleh prioritas SETARA atau lebih tinggi diantrekan
+    // ulang, bukan dibuang senyap (mis. banner Prestige lalu prestasi terbuka).
+    if (this.currentItem && this.bannerEl.classList.contains("show") && item.priority >= this.currentPriority) {
       this.enqueueBanner(this.currentItem);
     }
     this.currentPriority = item.priority;
     this.currentItem = item;
-    this.bannerEl.setAttribute("aria-live", item.danger ? "assertive" : "polite");
     this.bannerMainEl.textContent = item.main;
     this.bannerSubEl.textContent = item.sub;
+    // aria-live STATIS "polite" dari markup: mengganti politeness di tick yang
+    // sama dengan teks membuat pengumuman pertama memakai nilai sebelumnya —
+    // lebih buruk daripada satu mode yang konsisten.
     this.bannerEl.classList.toggle("danger", item.danger);
     this.bannerEl.classList.add("show");
     window.clearTimeout(this.bannerTimer);
-    this.bannerTimer = window.setTimeout(() => {
-      this.bannerEl.classList.remove("show");
-      this.bannerMainEl.textContent = "";
-      this.bannerSubEl.textContent = "";
-      this.currentItem = null;
-      this.currentPriority = 0;
-      // Tampilkan item antrean berprioritas tertinggi berikutnya.
-      if (this.bannerQueue.length > 0) {
-        let best = 0;
-        for (let i = 1; i < this.bannerQueue.length; i++) {
-          if (this.bannerQueue[i].priority > this.bannerQueue[best].priority) best = i;
-        }
-        const next = this.bannerQueue.splice(best, 1)[0];
-        this.displayBanner(next);
+    this.bannerPausedRemaining = -1;
+    this.bannerTimerStartedAt = performance.now();
+    this.bannerDuration = item.durMs;
+    this.bannerTimer = window.setTimeout(() => this.expireBanner(), item.durMs);
+  }
+
+  private expireBanner(): void {
+    this.bannerEl.classList.remove("show");
+    this.bannerMainEl.textContent = "";
+    this.bannerSubEl.textContent = "";
+    this.currentItem = null;
+    this.currentPriority = 0;
+    // Tampilkan item antrean berprioritas tertinggi berikutnya.
+    if (this.bannerQueue.length > 0) {
+      let best = 0;
+      for (let i = 1; i < this.bannerQueue.length; i++) {
+        if (this.bannerQueue[i].priority > this.bannerQueue[best].priority) best = i;
       }
-    }, item.durMs);
+      const next = this.bannerQueue.splice(best, 1)[0];
+      this.displayBanner(next);
+    }
+  }
+
+  /** Jeda timer banner (modal bonus terbuka): banner pemicu tidak hangus di balik modal. */
+  pauseBanner(): void {
+    if (this.bannerPausedRemaining >= 0 || !this.currentItem) return;
+    window.clearTimeout(this.bannerTimer);
+    this.bannerPausedRemaining = Math.max(0, this.bannerDuration - (performance.now() - this.bannerTimerStartedAt));
+  }
+
+  resumeBanner(): void {
+    if (this.bannerPausedRemaining < 0) return;
+    const remaining = this.bannerPausedRemaining;
+    this.bannerPausedRemaining = -1;
+    this.bannerTimerStartedAt = performance.now();
+    this.bannerDuration = remaining;
+    this.bannerTimer = window.setTimeout(() => this.expireBanner(), remaining);
   }
 
   pulseCoins(): void {
@@ -346,6 +461,41 @@ export class Hud {
     this.quotaMilestoneTimer = window.setTimeout(() => {
       this.quotaStatEl.classList.remove("milestone");
     }, 600);
+  }
+
+  /** Tampilkan pilihan bonus egg; klik kartu menutup modal lalu memberi tahu Game. */
+  showBonus(choices: BonusId[]): void {
+    this.bonusCardsEl.replaceChildren(
+      ...choices.map((id) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "bonus-card";
+        btn.innerHTML = `<span class="bonus-card-name">${BONUS_DEFS[id].name}</span><span class="bonus-card-desc">${BONUS_DEFS[id].desc}</span>`;
+        btn.addEventListener("click", () => {
+          this.hideBonus();
+          this.cb.onBonusChoice(id);
+        });
+        return btn;
+      }),
+    );
+    this.bonusReturnFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.bonusOverlayEl.hidden = false;
+    // Fokus kartu pertama + jebakan Tab di dalam modal selama terbuka.
+    this.bonusCardsEl.querySelector<HTMLButtonElement>(".bonus-card")?.focus();
+  }
+
+  hideBonus(): void {
+    this.bonusOverlayEl.hidden = true;
+    const back = this.bonusReturnFocus;
+    this.bonusReturnFocus = null;
+    if (back && document.contains(back)) back.focus();
+  }
+
+  /** Mode foto: CSS menyembunyikan semua chrome HUD saat kelas ini aktif di root. */
+  setPhotoMode(on: boolean): void {
+    this.rootEl.classList.toggle("photo-mode", on);
+    this.photoBtn.setAttribute("aria-pressed", String(on));
   }
 
   update(s: HudState): void {
@@ -391,8 +541,13 @@ export class Hud {
       }
     }
     const foodPct = Math.round(Math.min(1, Math.max(0, s.foodFrac)) * 100);
-    this.foodFillEl.style.width = `${foodPct}%`;
-    this.foodBarEl.setAttribute("aria-valuenow", String(foodPct));
+    if (foodPct !== this.lastFoodPct) {
+      this.lastFoodPct = foodPct;
+      this.foodFillEl.style.width = `${foodPct}%`;
+      this.foodBarEl.setAttribute("aria-valuenow", String(foodPct));
+      // Glow emas statis di CSS saat makanan siap ditembak (foodPct penuh).
+      this.foodStatEl.classList.toggle("ready", foodPct >= 100);
+    }
 
     if (s.eggReady !== this.lastEgg) {
       this.lastEgg = s.eggReady;
@@ -411,6 +566,33 @@ export class Hud {
       this.eggArrowEl.style.transform = `rotate(${Math.round(s.eggDirDeg)}deg)`;
     }
 
+    // Pecahan/Ultrabait/Prestige di-refresh di sini, sebelum early-return
+    // shopKey di bawah — nilainya bisa berubah tanpa coin/shop ikut berubah.
+    if (s.fragments !== this.lastFragments) {
+      this.lastFragments = s.fragments;
+      this.fragEl.textContent = `◆ ${s.fragments}/3`;
+    }
+    if (s.ultrabait !== this.lastUltrabait) {
+      this.lastUltrabait = s.ultrabait;
+      // Hanya label dinamis yang diubah; span.key-hint (Q) statis tetap utuh
+      // dan bisa disembunyikan CSS di perangkat sentuh.
+      this.ultraLabelEl.textContent = `Ultrabait: ${s.ultrabait}`;
+      this.ultraBtn.disabled = s.ultrabait === 0;
+    }
+    if (s.prestigeReady !== this.lastPrestigeReady) {
+      this.lastPrestigeReady = s.prestigeReady;
+      this.prestigeBtn.style.display = s.prestigeReady ? "inline-flex" : "none";
+    }
+    if (s.prestigeArmed !== this.lastPrestigeArmed) {
+      this.lastPrestigeArmed = s.prestigeArmed;
+      this.prestigeBtn.classList.toggle("armed", s.prestigeArmed);
+      this.prestigeBtn.textContent = s.prestigeArmed ? "PRESTIGE?" : "PRESTIGE";
+    }
+    if (s.favoriteOn !== this.lastFavoriteOn) {
+      this.lastFavoriteOn = s.favoriteOn;
+      this.favBtn.classList.toggle("favorite-on", s.favoriteOn);
+    }
+
     // Refresh harga & status tombol shop hanya bila hal yang mempengaruhinya berubah.
     const shopKey = `${s.coins}|${s.counts.guppy},${s.counts.tetra},${s.counts.angel}|${s.foodLevel},${s.engineLevel},${s.laserLevel}|${s.wadsworthOwned ? 1 : 0}`;
     if (shopKey === this.lastShopKey) return;
@@ -424,6 +606,18 @@ export class Hud {
       entry.btn.disabled = s.coins < cost;
       // Ikan tidak punya status MAX (harga selalu angka), jadi cukup cek coin.
       entry.btn.classList.toggle("affordable", s.coins >= cost);
+      // Alasan tak mampu tampil eksplisit, bukan hanya tombol yang nonaktif.
+      const shortfall = cost - s.coins;
+      entry.need.textContent = shortfall > 0 ? `Kurang ${shortfall}` : "";
+      if (shortfall > 0) {
+        const ownedNote = s.counts[kind] > 0 ? `, dimiliki ×${s.counts[kind]}` : "";
+        entry.btn.setAttribute(
+          "aria-label",
+          `${FISH_KINDS[kind].name}, ${FISH_KINDS[kind].blurb}${ownedNote}, harga ${cost} coin, kurang ${shortfall}`,
+        );
+      } else {
+        entry.btn.removeAttribute("aria-label");
+      }
     }
 
     const levelOf = (id: UpgradeDef["id"]) =>
@@ -438,11 +632,23 @@ export class Hud {
         entry.btn.disabled = true;
         entry.btn.classList.add("maxed");
         entry.btn.classList.remove("affordable");
+        entry.need.textContent = "";
+        entry.btn.removeAttribute("aria-label");
       } else {
         entry.cost.textContent = `${cost} coin — Lv${level} → ${level + 1}`;
         entry.btn.disabled = s.coins < cost;
         entry.btn.classList.remove("maxed");
         entry.btn.classList.toggle("affordable", s.coins >= cost);
+        const shortfall = cost - s.coins;
+        entry.need.textContent = shortfall > 0 ? `Kurang ${shortfall}` : "";
+        if (shortfall > 0) {
+          entry.btn.setAttribute(
+            "aria-label",
+            `${def.name}, ${def.describe(level)}, naik dari Lv${level} ke Lv${level + 1}, harga ${cost} coin, kurang ${shortfall}`,
+          );
+        } else {
+          entry.btn.removeAttribute("aria-label");
+        }
       }
       entry.desc.textContent = level === 0 && def.id === "laser" ? def.describe(0) : def.describe(level);
     }
@@ -452,10 +658,22 @@ export class Hud {
         this.petCostEl.textContent = "Sudah bergabung";
         this.petBtn.disabled = true;
         this.petBtn.classList.remove("affordable");
+        if (this.petNeedEl) this.petNeedEl.textContent = "";
+        this.petBtn.removeAttribute("aria-label");
       } else {
         this.petCostEl.textContent = `${s.wadsworthCost} coin`;
         this.petBtn.disabled = s.coins < s.wadsworthCost;
         this.petBtn.classList.toggle("affordable", s.coins >= s.wadsworthCost);
+        const shortfall = s.wadsworthCost - s.coins;
+        if (this.petNeedEl) this.petNeedEl.textContent = shortfall > 0 ? `Kurang ${shortfall}` : "";
+        if (shortfall > 0) {
+          this.petBtn.setAttribute(
+            "aria-label",
+            `Wadsworth, kuda laut petir menyambar predator otomatis, harga ${s.wadsworthCost} coin, kurang ${shortfall}`,
+          );
+        } else {
+          this.petBtn.removeAttribute("aria-label");
+        }
       }
     }
   }

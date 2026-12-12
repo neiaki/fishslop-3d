@@ -35,6 +35,16 @@ export class GameAudio {
   private lastJuvenileAt = 0;
   private lastBirthAt = 0;
   private lastDeniedAt = 0;
+  private lastBonusAt = 0;
+  private lastGoldenCatchAt = 0;
+  private lastDiamondAt = 0;
+  private lastAchievementAt = 0;
+  private lastPrestigeAt = 0;
+  private lastKrakenGrabAt = 0;
+  private lastKrakenEscapeAt = 0;
+  private lastQuakeAt = 0;
+  private lastBloomAt = 0;
+  private lastRedTideAt = 0;
 
   constructor() {
     // Preferensi mute persisten antar sesi.
@@ -113,10 +123,19 @@ export class GameAudio {
     }
   }
 
+  private lastEngineNorm = -1;
+  private lastEngineMuted = false;
+  private lastAmbienceLevel = -1;
+
   /** Volume & nada mesin mengikuti kecepatan sub (0..1). */
   setEngine(norm: number): void {
     if (!this.ctx || !this.engineOsc || !this.engineGain || !this.engineFilter) return;
     const n = Math.min(1, Math.max(0, norm));
+    // Dipanggil tiap step: lewati event timeline bila nilai praktis sama
+    // (audio param sudah menghaluskan ke target sebelumnya).
+    if (Math.abs(n - this.lastEngineNorm) < 0.02 && this.muted === this.lastEngineMuted) return;
+    this.lastEngineNorm = n;
+    this.lastEngineMuted = this.muted;
     const t = this.ctx.currentTime;
     this.engineGain.gain.setTargetAtTime(this.muted ? 0 : n * 0.055, t, 0.12);
     this.engineOsc.frequency.setTargetAtTime(52 + n * 95, t, 0.12);
@@ -127,6 +146,8 @@ export class GameAudio {
   setAmbience(level: number): void {
     if (!this.ctx || !this.ambienceGain || !this.ambienceLfoGain) return;
     const n = Math.min(1, Math.max(0, level));
+    if (Math.abs(n - this.lastAmbienceLevel) < 0.02) return;
+    this.lastAmbienceLevel = n;
     const t = this.ctx.currentTime;
     this.ambienceGain.gain.setTargetAtTime(0.035 * n, t, 0.25);
     this.ambienceLfoGain.gain.setTargetAtTime(0.012 * n, t, 0.25);
@@ -352,5 +373,106 @@ export class GameAudio {
     // tanpa mengubah timing nada-nada di atasnya.
     this.tone({ freq: 2093, dur: 0.28, type: "sine", vol: 0.12, delay: 0.42 });
     this.tone({ freq: 2637, dur: 0.34, type: "sine", vol: 0.1, delay: 0.5 });
+  }
+
+  /** Arpeggio naik ceria untuk bonus sekali-pungut; throttle 300ms agar bonus beruntun tidak menumpuk. */
+  bonus(): void {
+    const now = performance.now();
+    if (now - this.lastBonusAt < 300) return;
+    this.lastBonusAt = now;
+    [587, 740, 880, 1175].forEach((f, i) =>
+      this.tone({ freq: f, dur: i === 3 ? 0.22 : 0.13, type: "triangle", vol: 0.24, delay: i * 0.055 }),
+    );
+  }
+
+  /** Rangkaian ping coin cepat naik untuk tangkapan emas; lebih rapat dari coin() supaya terasa seperti panen kilat. */
+  goldenCatch(): void {
+    const now = performance.now();
+    if (now - this.lastGoldenCatchAt < 250) return;
+    this.lastGoldenCatchAt = now;
+    [988, 1175, 1319, 1760, 2093].forEach((f, i) =>
+      this.tone({ freq: f, dur: 0.12, type: "triangle", vol: 0.26, delay: i * 0.045 }),
+    );
+  }
+
+  /** Ping tinggi jernih untuk coin berlian: sine decay panjang + harmonik lembut, bukan triangle coin biasa. */
+  diamond(): void {
+    const now = performance.now();
+    if (now - this.lastDiamondAt < 150) return;
+    this.lastDiamondAt = now;
+    this.tone({ freq: 2637, endFreq: 2349, dur: 0.4, type: "sine", vol: 0.28 });
+    this.tone({ freq: 3951, dur: 0.25, type: "sine", vol: 0.1, delay: 0.02 });
+  }
+
+  /** Dua nada hangat untuk pencapaian: nada kedua lebih panjang supaya terasa "terkunci", bukan sekadar bunyi naik biasa. */
+  achievement(): void {
+    const now = performance.now();
+    if (now - this.lastAchievementAt < 600) return;
+    this.lastAchievementAt = now;
+    this.tone({ freq: 392, dur: 0.35, type: "triangle", vol: 0.24 });
+    this.tone({ freq: 523, dur: 0.5, type: "triangle", vol: 0.24, delay: 0.16 });
+  }
+
+  /** Fanfare singkat empat nada untuk prestige: tiga nada pendek menanjak lalu nada terakhir ditahan panjang. */
+  prestige(): void {
+    const now = performance.now();
+    if (now - this.lastPrestigeAt < 900) return;
+    this.lastPrestigeAt = now;
+    [440, 554, 659, 880].forEach((f, i) =>
+      this.tone({ freq: f, dur: i === 3 ? 0.5 : 0.14, type: "triangle", vol: 0.3, delay: i * 0.09 }),
+    );
+  }
+
+  /** Sapuan rendah mengancam saat kraken menyambar: dua sawtooth detuned menyapu turun seperti ditarik ke dalam. */
+  krakenGrab(): void {
+    const now = performance.now();
+    if (now - this.lastKrakenGrabAt < 700) return;
+    this.lastKrakenGrabAt = now;
+    this.tone({ freq: 165, endFreq: 45, dur: 0.7, type: "sawtooth", vol: 0.32 });
+    this.tone({ freq: 174, endFreq: 48, dur: 0.7, type: "sawtooth", vol: 0.2, delay: 0.03 });
+    this.noise(0.7, 0.14, 300);
+  }
+
+  /** Sapuan naik lega saat lolos dari kraken: cerminan krakenGrab() tapi sine lembut naik oktaf. */
+  krakenEscape(): void {
+    const now = performance.now();
+    if (now - this.lastKrakenEscapeAt < 700) return;
+    this.lastKrakenEscapeAt = now;
+    this.tone({ freq: 220, endFreq: 880, dur: 0.5, type: "sine", vol: 0.26 });
+    this.tone({ freq: 330, endFreq: 1320, dur: 0.45, type: "triangle", vol: 0.12, delay: 0.05 });
+    this.noise(0.4, 0.07, 1200);
+  }
+
+  /** Rumble gempa: noise lowpass sangat rendah + sine sub yang tenggelam; throttle panjang karena durasinya hampir 1 dtk. */
+  quake(): void {
+    const now = performance.now();
+    if (now - this.lastQuakeAt < 800) return;
+    this.lastQuakeAt = now;
+    this.noise(0.9, 0.5, 110);
+    this.tone({ freq: 55, endFreq: 28, dur: 0.9, type: "sine", vol: 0.5 });
+  }
+
+  /** Pad lembut dua nada untuk bloom: triangle panjang pelan supaya mekar terasa, bukan sting sesaat. */
+  bloom(): void {
+    const now = performance.now();
+    if (now - this.lastBloomAt < 700) return;
+    this.lastBloomAt = now;
+    this.tone({ freq: 262, dur: 1.2, type: "triangle", vol: 0.13 });
+    this.tone({ freq: 330, dur: 1.2, type: "triangle", vol: 0.11, delay: 0.08 });
+  }
+
+  /**
+   * Sting pendek lebih gelap dari alarm(): cluster semitone 220/233Hz +
+   * pulse sawtooth rendah, selesai ~0,4 dtk. Sengaja tidak meniru drone
+   * 1,1 dtk + motif turun minor milik alarm() supaya keduanya bisa
+   * dipakai berurutan tanpa terasa seperti panggilan yang sama.
+   */
+  redTide(): void {
+    const now = performance.now();
+    if (now - this.lastRedTideAt < 500) return;
+    this.lastRedTideAt = now;
+    this.tone({ freq: 220, dur: 0.32, type: "triangle", vol: 0.22 });
+    this.tone({ freq: 233, dur: 0.32, type: "triangle", vol: 0.2 });
+    this.tone({ freq: 65, endFreq: 41, dur: 0.4, type: "sawtooth", vol: 0.2 });
   }
 }

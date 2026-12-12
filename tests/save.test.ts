@@ -27,8 +27,8 @@ describe("parseSaveData", () => {
     const p = parseSaveData(base({ fish: ["guppy", "angel"] }));
     expect(p!.fishFieldValid).toBe(true);
     expect(p!.fish).toEqual([
-      { kind: "guppy", eaten: 0 },
-      { kind: "angel", eaten: 0 },
+      { kind: "guppy", eaten: 0, mutant: 0 },
+      { kind: "angel", eaten: 0, mutant: 0 },
     ]);
   });
 
@@ -39,7 +39,7 @@ describe("parseSaveData", () => {
 
   test("entri ikan sampah dilewati, eaten negatif -> 0", () => {
     const p = parseSaveData(base({ fish: [null, 42, { kind: "hiu", eaten: 5 }, { kind: "tetra", eaten: -3 }] }));
-    expect(p!.fish).toEqual([{ kind: "tetra", eaten: 0 }]);
+    expect(p!.fish).toEqual([{ kind: "tetra", eaten: 0, mutant: 0 }]);
   });
 
   test("egg dipulihkan dari kuota penuh (migrasi) dan hanya bila benar-benar true", () => {
