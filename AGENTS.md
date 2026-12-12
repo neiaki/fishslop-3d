@@ -68,8 +68,9 @@ python3 -B scripts/report.py               # laporan ukuran dist+tag utk BENCHMA
   (`startGrab/release/update`, `state`, `tipPos`); Game yang membaca
   `state === "grab"` dan menangani cara lolos (boost/laser).
 - `src/game/World.ts` — tangki + `decorColliders` (dipakai kamera pull-in,
-  sub, dan ikan) + `setTheme(index)` per episode (10 level, 4 tema) + gua
-  dan peti di dalamnya (`caveChestPos`, `setChestOpen`, `rattleChest`).
+  sub, dan ikan) + tema episode (`setTheme`, `setThemeBlend` mengikuti
+  progres kuota, `applyDepthDim` mengikuti kedalaman sub) + gua dan peti
+  di dalamnya (`caveChestPos`, `setChestOpen`, `rattleChest`).
 - `src/game/Effects.ts` — pool pellet/coin/beam/burst; `spawnPellet(…, ultra?)`,
   `setCurrent(x)` untuk arus, `zap(from,to,color)` untuk ikan psikis.
 - `src/game/Submarine.ts` — controller kamera-relatif + tabrakan dekorasi +
