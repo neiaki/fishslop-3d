@@ -14,6 +14,14 @@ per-model `Dev/FishSlop3D/<model>/` (sejajar branch GitHub
   Three.js di kode. Laptop pemilik tidak kuat untuk Blender.
 - **Tanpa package/crate baru** tanpa konfirmasi. Satu-satunya dependensi
   runtime: `three` (lihat `package.json`). Rust core tanpa dependensi eksternal.
+- **Multi-bahasa berbasis bukti.** Project ini memang multi-bahasa, bukan
+  TypeScript saja: shell TypeScript + inti AI Rust/WASM (23 KB, fallback TS
+  setara) + folder `bench/` pembanding workload identik lintas bahasa
+  (Go/C/C++/Java/Lua/TS) + tooling Python (`scripts/report.py`). Prinsipnya
+  untuk semua arena model: bahasa dipilih per-domain dari pengukuran
+  (ukuran artefak, kecepatan, startup); yang kalah ukur untuk browser
+  tidak dipasang di runtime. Keputusan dan angkanya dicatat di
+  `BENCHMARK.md`.
 - Komentar kode Bahasa Indonesia, soal "kenapa". Tanpa `any`, `console.log`
   debug, atau TODO tak tertindaklanjuti.
 - Jangan hapus save pemain diam-diam; reset hanya lewat tombol eksplisit di
@@ -142,3 +150,24 @@ lain. Nomor `7` Wadsworth masih hardcode di tiga tempat (shortcut Game,
    Skor mengada-ada merusak nilai benchmark bagi pemilik.
 4. Peta fitur lanjutan ada di `IDEAS.md` (sudah diimplementasikan bertahap;
    cek sebelum mengusulkan/menambah fitur duplikat).
+
+## Arena model baru (template salin)
+
+Untuk model berikutnya tinggal salin file-file ini ke
+`Dev/FishSlop3D/<model>/` lalu sesuaikan nama model + path kanonisnya:
+
+- `prompt-3d-blender-harder.md` — **persis, tanpa diubah** (22 baris).
+- `AGENTS.md` — aturan arena ini (multi-bahasa berbasis bukti, tanpa
+  Blender/aset eksternal, perintah verifikasi); ganti judul, path
+  kanonis, dan nama model di dua baris pertama.
+- `BENCHMARK.md` — mulai dari rubrik kosongnya (7 grader + panel 12,
+  gerbang teknis), **jangan** menyalin skor/riwayat model ini.
+- `README.md` + `README.en.md` — format dwibahasa: pemilih bahasa di
+  baris atas `English | Bahasa Indonesia` (kiri Inggris, kanan Indonesia,
+  keduanya bisa diklik; tanpa ikon bendera), default Bahasa Indonesia.
+- `.gitignore` — apa adanya.
+
+Jangan salin `src/`, `docs/`, `bench/`, `scripts/report.py`, atau skor
+apa pun dari folder model sebelumnya: setiap model mengerjakan prompt
+yang sama **dari nol** dengan caranya sendiri, lalu branch-nya
+(`<model>` di repo `fishslop-3d`) menjadi pembandingnya.
