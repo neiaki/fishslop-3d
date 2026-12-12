@@ -120,7 +120,8 @@ bukti yang dinyatakan jujur di bawah.
   `v12-kedalaman-muse-ember` (tema berbaur mengikuti kuota, cahaya menipis
   mengikuti kedalaman, drift kamera idle, ambience kedalaman;
   audit R12–R15 sampai seluruhnya 10/10 lagi), dan
-  `v13-direktori-muse-ember` (rapikan direktori ke
+  `fishslop-muse-ember-1.1` (tag tunggal final tanpa nomor versi:
+  rapikan direktori ke
   `Dev/FishSlop3D/muse-ember-1.1`, README disederhanakan untuk awam +
   versi Inggris `README.en.md` — default tetap Bahasa Indonesia).
   Atas permintaan pemilik, seluruh tag historis (v1–v12) dikonsolidasikan
